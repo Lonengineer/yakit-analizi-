@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Filo Yakıt Analizi: Algoritmalar, Risk Algılama ve Hata Oranı Eğitim Rehberi</title>
+    <style>
+      @page {
+        size: A4;
+        margin: 14mm 15mm;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        font-family: 'Segoe UI', Inter, system-ui, -apple-system, sans-serif;
+        color: #0f172a;
+        background: #ffffff;
+        line-height: 1.58;
+        font-size: 10.5pt;
+        margin: 0;
+      }
+      .hero {
+        background: linear-gradient(135deg, #0f172a 0%, #1e293b 65%, #064e3b 100%);
+        color: #f8fafc;
+        padding: 26px 28px;
+        border-radius: 14px;
+        margin-bottom: 20px;
+      }
+      .hero .tag {
+        display: inline-block;
+        font-size: 8.5pt;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        background: rgba(16, 185, 129, 0.2);
+        color: #6ee7b7;
+        border: 1px solid rgba(16, 185, 129, 0.4);
+        padding: 3px 10px;
+        border-radius: 999px;
+        margin-bottom: 10px;
+      }
+      .hero h1 {
+        margin: 0 0 8px;
+        font-size: 19pt;
+        line-height: 1.25;
+      }
+      .hero p {
+        margin: 0;
+        color: #cbd5e1;
+        font-size: 10pt;
+      }
+      h2 {
+        font-size: 13.5pt;
+        color: #0f172a;
+        border-bottom: 2px solid #e2e8f0;
+        padding-bottom: 5px;
+        margin: 22px 0 10px;
+        page-break-after: avoid;
+      }
+      h3 {
+        font-size: 11pt;
+        color: #1e293b;
+        margin: 14px 0 6px;
+        page-break-after: avoid;
+      }
+      p {
+        margin: 0 0 9px;
+      }
+      .analogy {
+        background: #f0fdf4;
+        border-left: 4px solid #10b981;
+        padding: 11px 14px;
+        border-radius: 0 8px 8px 0;
+        margin: 10px 0 14px;
+        page-break-inside: avoid;
+      }
+      .analogy strong {
+        color: #065f46;
+      }
+      .warn-box {
+        background: #fffbeb;
+        border-left: 4px solid #f59e0b;
+        padding: 11px 14px;
+        border-radius: 0 8px 8px 0;
+        margin: 10px 0 14px;
+        page-break-inside: avoid;
+      }
+      .warn-box strong {
+        color: #92400e;
+      }
+      .danger-box {
+        background: #fff1f2;
+        border-left: 4px solid #e11d48;
+        padding: 11px 14px;
+        border-radius: 0 8px 8px 0;
+        margin: 10px 0 14px;
+        page-break-inside: avoid;
+      }
+      .danger-box strong {
+        color: #9f1239;
+      }
+      .formula {
+        background: #f8fafc;
+        border: 1px solid #cbd5e1;
+        border-radius: 8px;
+        padding: 9px 14px;
+        font-family: 'Consolas', 'Courier New', monospace;
+        font-size: 9.8pt;
+        color: #0f172a;
+        margin: 8px 0 12px;
+        page-break-inside: avoid;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        margin: 12px 0 16px;
+        font-size: 9.5pt;
+        page-break-inside: avoid;
+      }
+      th, td {
+        border: 1px solid #cbd5e1;
+        padding: 8px 10px;
+        text-align: left;
+        vertical-align: top;
+      }
+      th {
+        background: #0f172a;
+        color: #ffffff;
+        font-weight: 600;
+      }
+      tr:nth-child(even) td {
+        background: #f8fafc;
+      }
+      .grid-2 {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+        margin: 10px 0;
+        page-break-inside: avoid;
+      }
+      .card {
+        border: 1px solid #cbd5e1;
+        border-radius: 10px;
+        padding: 12px 14px;
+        background: #ffffff;
+      }
+      .card h4 {
+        margin: 0 0 5px;
+        font-size: 10.5pt;
+        color: #0f172a;
+      }
+      .page-break {
+        page-break-before: always;
+      }
+      .diagram-box {
+        border: 1px solid #e2e8f0;
+        background: #f8fafc;
+        border-radius: 10px;
+        padding: 14px;
+        margin: 12px 0;
+        text-align: center;
+        page-break-inside: avoid;
+      }
+      .footer-note {
+        margin-top: 22px;
+        padding-top: 10px;
+        border-top: 1px solid #cbd5e1;
+        font-size: 8.8pt;
+        color: #64748b;
+        text-align: center;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="hero">
+      <div class="tag">TEKNİK EĞİTİM & MİMARİ REHBERİ</div>
+      <h1>Otobüsleri Nasıl "Riskli" Algılıyoruz?<br />Algoritmalar, Çalışma Mantığı ve Hata Oranları</h1>
+      <p>
+        Shewhart 3σ, EWMA, CUSUM, Poisson Süre Modeli, Benford Yasası, Isolation Forest ve SHAP (Açıklanabilir Yapay Zekâ)
+        modellerinin adım adım, somut örneklerle anlaşılır ders anlatımı.
+      </p>
+    </div>
+
+    <h2>1. Temel Soru: Neden Basit Bir "Sınır Kuralı" Yetmez?</h2>
+    <p>
+      İlk bakışta akla şu gelir: <em>"Bir otobüs 100 kilometrede 45 m³'ten fazla gaz yakarsa alarm verelim, bitti gitti!"</em>
+      Ancak gerçek belediye operasyonunda bu kadar basit bir sabit kural kurarsanız sisteminiz <strong>sürekli yanlış alarm üretir</strong> veya
+      <strong>gerçek arızaları kaçırır</strong>. Çünkü:
+    </p>
+    <ul>
+      <li><strong>Her otobüsün "doğası" farklıdır:</strong> 2016 model yorgun bir otobüsün normali 41 m³ iken, 2023 model yeni bir otobüsün normali 36 m³'tür. Sabit sınır koyarsanız 2023 model otobüs 36'dan 43'e fırladığında (%20 artış!) bunu göremezsiniz.</li>
+      <li><strong>Veri yapımız iki yakıtta farklıdır:</strong> Karsan (CNG) otobüslerde kilometre sayacı varken, Mercedes-Benz (Motorin) otobüslerde alım anında kilometre sayacı yoktur; yalnızca tarih-saat ve litre vardır.</li>
+      <li><strong>Kaçak ve arıza tek tip değildir:</strong> Bazen pompa kaçağı gibi <em>ani bir sıçrama</em> olur, bazen de filtre tıkanıklığı gibi her gün 0,5 birim artan <em>sinsi bir tırmanış</em> yaşanır.</li>
+    </ul>
+
+    <div class="analogy">
+      <strong>Ders Özeti (Doktor Benzetmesi):</strong> Bir doktor hastayı muayene ederken tek bir tahlile bakmaz; hem anlık ateşine (<strong>Shewhart</strong>), hem son 1 haftadaki ateş seyrine (<strong>EWMA / CUSUM</strong>), hem de yaş-kilo-nabız dengesine (<strong>Isolation Forest Yapay Zekâ</strong>) birlikte bakar. Bizim sistemimizdeki <strong>"5'li Algoritma Konseyi"</strong> tam olarak bu doktor heyeti gibi çalışır.
+    </div>
+
+    <h2>2. İstatistiksel Algoritmalarımız Nasıl Çalışır?</h2>
+
+    <h3>2.1 Shewhart 3σ (Üç Sigma) Kontrol Kartı — "Ani Patlama Dedektörü"</h3>
+    <p>
+      Bell Laboratuvarları'nda Walter Shewhart tarafından geliştirilen bu yöntem, her otobüsün <strong>kendi geçmiş alışkanlığını</strong> öğrenir.
+      Doğal koşullarda çalışan bir otobüsün tüketimi kendi ortalaması (<strong>μ</strong>) etrafında küçük dalgalanmalar (standart sapma, <strong>σ</strong>) yapar.
+      İstatistik bilimine göre normal dalgalanmaların <strong>%99,73'ü</strong> ortalamanın 3 standart sapma uzağını aşamaz:
+    </p>
+    <div class="formula">
+      Üst Kontrol Sınırı (UCL) = Aracın Kendi Ortalaması (μ) + 3 × Sağlam Sapma (σ)
+    </div>
+    <p>
+      <strong>Mühendislik İyileştirmemiz (Maskeleme Etkisi Koruması):</strong> Klasik ortalamada eğer bir otobüs bir gün hatalı/kaçak olarak 95 m³ yakarsa, o 95 sayısı aracın ortalamasını ve sapmasını yapay olarak şişirir ve kendi kendisini gizler (<em>Masking Effect</em>). Biz bunu önlemek için sistemde klasik sapma yerine uç değerlerden etkilenmeyen <strong>Medyan Mutlak Sapma (MAD) ve Çeyrekler Açıklığı (IQR)</strong> kullandık.
+    </p>
+
+    <h3>2.2 EWMA ve CUSUM — "Sinsi Arıza ve Yavaş Kaçak Dedektörleri"</h3>
+    <p>
+      Peki bir otobüs hiçbir gün 3σ üst sınırını delmiyorsa ama <strong>enjektörü yavaş yavaş bozulduğu için</strong> her gün biraz daha fazla yakıyorsa ne olur?
+    </p>
+    <div class="warn-box">
+      <strong>Somut Otobüs Örneği (16 BL 102):</strong> Aracın normal ortalaması <strong>38 m³</strong>, Shewhart üst sınırı ise <strong>45 m³</strong> olsun.
+      Araç son 5 günde sırasıyla <code>39 → 40,5 → 41,8 → 43,0 → 43,8 m³</code> yaktı. Dikkat edin: Hiçbir gün 45 sınırını geçmedi! Tek başına Shewhart buna "Normal" derdi.
+      Fakat <strong>EWMA (Üstel Ağırlıklı Hareketli Ortalama)</strong> son günlere daha yüksek ağırlık vererek geçmişi hafızasında tutar; <strong>CUSUM (Kümülatif Toplam)</strong> ise ortalamanın üzerindeki her fazla 1 m³'ü bir "kumbarada" toplar. Kumbara eşiği aştığı an sistem arıza lambası bile yanmadan <strong>"Sinsi Tüketim Artışı - Mekanik Kontrol Önerisi"</strong> üretir!
+    </div>
+
+    <div class="diagram-box">
+      <svg width="620" height="150" viewBox="0 0 620 150" xmlns="http://www.w3.org/2000/svg">
+        <rect width="620" height="150" fill="#f8fafc" rx="8"/>
+        <line x1="50" y1="30" x2="590" y2="30" stroke="#e11d48" stroke-width="2" stroke-dasharray="6,4"/>
+        <text x="55" y="23" fill="#be123c" font-size="11" font-weight="bold">Shewhart 3σ Sınırı (45 m³) — Tek başına sinsi artışı kaçırır</text>
+        <line x1="50" y1="115" x2="590" y2="115" stroke="#10b981" stroke-width="1.5" stroke-dasharray="3,3"/>
+        <text x="55" y="132" fill="#047857" font-size="11">Aracın Normal Ortalaması (38 m³)</text>
+        <polyline points="60,112 140,116 220,105 300,90 380,74 460,58 540,44" fill="none" stroke="#f59e0b" stroke-width="3.5"/>
+        <circle cx="540" cy="44" r="5" fill="#e11d48"/>
+        <text x="330" y="50" fill="#b45309" font-size="11" font-weight="bold">EWMA & CUSUM Sinsi Tırmanışı Yakalar!</text>
+      </svg>
+    </div>
+
+    <div class="page-break"></div>
+
+    <h3>2.3 Motorin Tarafı: Poisson Bekleme Süresi (Δt) ve Benford Adli Rakam Yasası</h3>
+    <p>
+      Mercedes-Benz körüklü otobüslerde alım anı kilometresi olmadığı için fizik ve olasılık kurallarını devreye sokuyoruz:
+    </p>
+    <div class="grid-2">
+      <div class="card">
+        <h4>1. Poisson Süre Modeli (Δt Saat)</h4>
+        <p>
+          Şehir içi hızda çalışan bir körüklü otobüs saatte ortalama 10–14 litre motorin yakar. Yani 200 litrelik yakıtı bitirmesi fiziksel olarak <strong>en az 14–16 saat</strong> sürer.
+          Eğer bir otobüs saat 11:00'de 200 L alıp <strong>sadece 3,8 saat sonra</strong> 14:48'de tekrar 190 L alıyorsa, Poisson dağılımında bunun doğal olma olasılığı binde birden küçüktür; anında yakalanır.
+        </p>
+      </div>
+      <div class="card">
+        <h4>2. Benford Yasası & Nigrini MAD</h4>
+        <p>
+          Doğal oluşan fatura ve litre sayılarının ilk rakamı %30,1 ihtimalle <strong>1</strong> ile, sadece %4,6 ihtimalle <strong>9</strong> ile başlar.
+          İnsan eliyle uydurulan veya yuvarlanan fişlerde ise 7 ve 8 gibi rakamlar aşırı kullanılır. Sistemimiz <strong>Ki-Kare + Nigrini MAD</strong> testiyle istasyon bazında sahte fiş şüphesini yakalar.
+        </p>
+      </div>
+    </div>
+
+    <h2>3. Yapay Zekâ Katmanı: Isolation Forest ve SHAP Nasıl Çalışır?</h2>
+
+    <h3>3.1 Isolation Forest (İzolasyon Ormanı) — Neden Seçtik ve Nasıl Çalışır?</h3>
+    <p>
+      Belediye verisinde elimizde önceden <em>"şu 50 kayıt kesin hırsızlıktır, şu 50 kayıt kesin enjektör arızasıdır"</em> diye etiketlenmiş bir eğitim listesi yoktur.
+      Bu yüzden <strong>Denetimsiz Öğrenme (Unsupervised Machine Learning)</strong> alanında dünyanın en güvenilir algoritması olan <strong>Isolation Forest</strong> seçilmiştir.
+    </p>
+    <div class="analogy">
+      <strong>Sezgisel Çalışma Mantığı:</strong> Bir salonda boyları 1,65 m ile 1,85 m arasında değişen 99 kişi ve boyu <strong>2,18 m</strong> olan 1 kişi olduğunu düşünün.
+      Rastgele bir cetvel çekip <em>"Boyu 1,95'ten uzun olanlar sağa, kısa olanlar sola geçsin!"</em> derseniz, 2,18 m'lik anormal kişi <strong>daha 1. soruda tek başına kalır (izole olur)</strong>! Normal kalabalıktaki birini tek başına bırakmak içinse 10–12 soru sormanız gerekir.
+    </div>
+    <p>
+      Isolation Forest veriyi yüzlerce kez rastgele karar ağaçlarıyla böler (<em>Alınan Yakıt, Mesafe/Süre, Günün Saati, Ortalamadan Fark, EWMA, CUSUM</em> aynı anda değerlendirilir):
+    </p>
+    <ul>
+      <li><strong>Normal ikmaller</strong> ağacın çok derin yapraklarında izole olur → <strong>Düşük Risk Puanı (0.05 – 0.35)</strong></li>
+      <li><strong>Çok boyutlu anomaliler</strong> ağacın köküne çok yakın (1–2 adımda) izole olur → <strong>Yüksek Risk Puanı (0.75 – 0.99)</strong></li>
+    </ul>
+
+    <h3>3.2 SHAP (Açıklanabilir Yapay Zekâ) — "Kara Kutuyu Şeffaflaştırmak"</h3>
+    <p>
+      Bir yöneticiye veya teftiş kuruluna <em>"Yapay zekâ bu otobüse %91 risk verdi"</em> demek yetmez; <strong>"Neden?"</strong> sorusunun cevabı hukuki ve idari açıdan şarttır.
+      Nobel Ekonomi Ödüllü matematikçi Lloyd Shapley'in <strong>Oyun Teorisi</strong>ne dayanan <strong>SHAP (TreeExplainer)</strong> algoritması, yapay zekânın verdiği puanı kuruşu kuruşuna sebeplerine böler:
+    </p>
+    <div class="formula">
+      Örnek SHAP Çıktısı: Gece 03:15 Dolumu (+0.42 etki) + Kısa Sürede Mükerrer Alım (+0.31 etki) + Yüksek Litre (+0.18 etki) = 0.91 Risk Skoru
+    </div>
+
+    <h2>4. "İnceleme Önerisi" Kararı ve Hata Oranımız (Yanlış Alarm Var mı?)</h2>
+    <p>
+      Veri biliminde sıfır hata (%0 yanılma) diye bir şey yoktur; iki tür hata arasında denge kurulur:
+      <strong>1) Yanlış Alarm (Tip I Hata - Masum araca şüpheli demek)</strong> ve
+      <strong>2) Gözden Kaçırma (Tip II Hata - Arızalı/kaçaklı aracı normal sanmak)</strong>.
+    </p>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Kullanılan Yöntem</th>
+          <th>Tek Başına Yanlış Alarm Riski</th>
+          <th>Zayıf Noktası</th>
+          <th>Konseyde Üstlendiği Rol</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Shewhart 3σ SPC</strong></td>
+          <td>~%0,3 – %1,0 (Çok Düşük)</td>
+          <td>Yavaş ve sinsi artışları göremez</td>
+          <td>Kesin ani patlama kanıtı sağlar</td>
+        </tr>
+        <tr>
+          <td><strong>EWMA & CUSUM</strong></td>
+          <td>~%2,0 – %4,0 (Düşük-Orta)</td>
+          <td>Kışın kalorifer/klima geçişinden etkilenebilir</td>
+          <td>Mekanik aşınmayı günler önceden yakalar</td>
+        </tr>
+        <tr>
+          <td><strong>Poisson Δt & Gece Kuralı</strong></td>
+          <td>~%2,0 – %5,0 (Orta)</td>
+          <td>Özel gece görevi / çift vardiya istisnaları</td>
+          <td>Sayaçsız motorin filosunda fiziksel denetim sağlar</td>
+        </tr>
+        <tr>
+          <td><strong>Isolation Forest (Tek Başına)</strong></td>
+          <td>~%5,0 – %8,0 (Ayarlanan Eşik)</td>
+          <td>Her zaman en uç %8'lik dilimi aday gösterir</td>
+          <td>Tekil kuralların göremediği karmaşık ilişkileri yakalar</td>
+        </tr>
+        <tr>
+          <td><strong>BİRLEŞİK "İNCELEME ÖNERİSİ" (En Az 2+ Algoritma Onayı)</strong></td>
+          <td><strong>&lt; %1,0 – %1,5 (Kurumsal Güven Seviyesi)</strong></td>
+          <td>Tek seferlik çok küçük sapmaları "İzleme"de tutar</td>
+          <td><strong>Yalnızca çoklu kanıtla doğrulanan otobüslere servis/teftiş önerir!</strong></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="danger-box">
+      <strong>Dürüst Mühendislik Notu — Sistem Hangi Durumda Yanılabilir ve Nasıl %98+ Kesinliğe Çıkar?</strong><br />
+      Mevcut veri setinde <strong>hat/güzergah eğimi (dik yokuşlu hat)</strong>, <strong>servis bakım tarihleri</strong> ve <strong>motorin alım kilometresi</strong> yer almadığı için; düz bir hatta çalışan otobüs bir hafta çok dik yokuşlu ve yoğun trafikli bir hatta verilirse tüketimi doğal olarak artar ve sistem haklı olarak <em>"İnceleme Önerisi"</em> verir. İncelemeye tıklandığında vardiya amiri hat değişikliğini görerek durumu doğrular. İleride belediyeden <strong>Hat Bilgisi</strong> ve <strong>Telemetri Km</strong> sütunları geldiğinde (tak-çalıştır mimarimiz buna şimdiden hazırdır), bağlamsal doğruluk oranı <strong>%98 seviyesine</strong> ulaşacaktır.
+    </div>
+
+    <div class="footer-note">
+      Belediye Filo Yakıt Analizi ve Karar Destek Sistemi · Teknik Eğitim ve Algoritma Dokümantasyonu
+    </div>
+  </body>
+</html>

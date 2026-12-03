@@ -1,0 +1,682 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Konya Büyükşehir Belediyesi · MAN Lion’s City</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #000000;
+        user-select: none;
+      }
+      .cinema-shell {
+        width: 100%;
+        height: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #000000;
+      }
+      .stage-viewport {
+        position: relative;
+        width: min(100vw, calc(100vh * 16 / 9));
+        height: min(100vh, calc(100vw * 9 / 16));
+        overflow: hidden;
+        background: #000000;
+      }
+      .scene-rig {
+        position: absolute;
+        inset: 0;
+        will-change: transform;
+      }
+      .scene-group,
+      .layer-img {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        pointer-events: none;
+      }
+      #signMaskTop {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 0;
+        height: 44%;
+        pointer-events: none;
+        background: linear-gradient(
+          180deg,
+          #000000 0%,
+          #000000 74%,
+          rgba(0, 0, 0, 0) 100%
+        );
+      }
+      #floorMaskBottom {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: 18%;
+        pointer-events: none;
+        background: linear-gradient(
+          0deg,
+          #000000 0%,
+          #000000 45%,
+          rgba(0, 0, 0, 0) 100%
+        );
+      }
+      #sideSheen {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        mix-blend-mode: overlay;
+        opacity: 0;
+      }
+      #fxCanvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="cinema-shell" data-testid="desktop-konya-splash">
+      <div class="stage-viewport">
+        <div class="scene-rig" id="sceneRig">
+          <div class="scene-group" id="sceneFront">
+            <img
+              id="layerFrontDark"
+              class="layer-img"
+              src="./assets/man-front-dark.jpg"
+              alt=""
+              style="
+                opacity: 0;
+                filter: contrast(1.16) brightness(1.06) saturate(1.05);
+              "
+            />
+            <div id="signMaskTop"></div>
+            <div id="floorMaskBottom"></div>
+            <img
+              id="layerFrontLit"
+              class="layer-img"
+              src="./assets/man-front-lit.jpg"
+              alt=""
+              style="opacity: 0; filter: contrast(1.05) saturate(1.04)"
+            />
+          </div>
+
+          <div class="scene-group" id="sceneSide" style="opacity: 0">
+            <img
+              id="layerSideStationary"
+              class="layer-img"
+              src="./assets/man-side-stationary.jpg"
+              alt=""
+            />
+            <img
+              id="layerSideDriving"
+              class="layer-img"
+              src="./assets/man-side-driving.jpg"
+              alt=""
+              style="opacity: 0"
+            />
+            <div id="sideSheen"></div>
+          </div>
+
+          <canvas id="fxCanvas"></canvas>
+        </div>
+      </div>
+
+      <audio
+        id="starterAudio"
+        src="./assets/man-starter.mp3"
+        preload="auto"
+      ></audio>
+    </div>
+
+    <script>
+      (function () {
+        var DURATION = 7800;
+        var FADE_OUT_START = 7100;
+        var KAYAR_START = 350;
+        var KAYAR_OUTER = 1750;
+        var PROJ_BLOOM_END = 2400;
+        var SIGN_REVEAL = 2250;
+        var FRONT_LIT_START = 2450;
+        var FRONT_LIT_END = 3400;
+        var DIP_OUT_START = 3400;
+        var DIP_MID = 3650;
+        var DIP_IN_END = 3900;
+        var DRIVE_START = 4350;
+
+        var params = new URLSearchParams(window.location.search);
+        var freezeRaw = params.get("freeze");
+        var freezeMs = freezeRaw !== null ? Number(freezeRaw) : null;
+
+        var shell = document.querySelector(
+          '[data-testid="desktop-konya-splash"]',
+        );
+        var sceneRig = document.getElementById("sceneRig");
+        var sceneFront = document.getElementById("sceneFront");
+        var sceneSide = document.getElementById("sceneSide");
+        var layerFrontDark = document.getElementById("layerFrontDark");
+        var signMaskTop = document.getElementById("signMaskTop");
+        var floorMaskBottom = document.getElementById("floorMaskBottom");
+        var layerFrontLit = document.getElementById("layerFrontLit");
+        var layerSideDriving = document.getElementById("layerSideDriving");
+        var sideSheen = document.getElementById("sideSheen");
+        var starterAudio = document.getElementById("starterAudio");
+        var canvas = document.getElementById("fxCanvas");
+        var ctx = canvas ? canvas.getContext("2d") : null;
+        var roadOffscreen = document.createElement("canvas");
+        var skyOffscreen = document.createElement("canvas");
+
+        var streetLamps = [
+          { x: 1.15, sp: 0.72, w: "253,224,71" },
+          { x: 1.82, sp: 0.72, w: "251,146,60" },
+          { x: 2.48, sp: 0.72, w: "226,232,240" },
+        ];
+
+        function clamp01(v) {
+          return v <= 0 ? 0 : v >= 1 ? 1 : v;
+        }
+        function easeOutCubic(t) {
+          var c = clamp01(t);
+          return 1 - Math.pow(1 - c, 3);
+        }
+        function easeInOutCubic(t) {
+          var c = clamp01(t);
+          return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2;
+        }
+
+        function drawFeatheredMirroredBand(
+          mainCtx,
+          off,
+          img,
+          cw,
+          ch,
+          bStart,
+          bEnd,
+          fNorm,
+          fTopToBot,
+          scrollCycles,
+          gAlpha,
+        ) {
+          var sy = img.naturalHeight * bStart;
+          var sh = img.naturalHeight * (bEnd - bStart);
+          var dy = ch * bStart;
+          var dh = Math.max(1, ch * (bEnd - bStart));
+          var offW = Math.max(1, Math.round(cw));
+          var offH = Math.max(1, Math.round(dh));
+          if (off.width !== offW || off.height !== offH) {
+            off.width = offW;
+            off.height = offH;
+          }
+          var oCtx = off.getContext("2d");
+          if (!oCtx) return;
+          oCtx.clearRect(0, 0, offW, offH);
+          oCtx.globalCompositeOperation = "source-over";
+          var per = cw * 2;
+          var scPx = (scrollCycles * cw) % per;
+          for (var ti = -1; ti <= 2; ti++) {
+            var tx = ti * cw - scPx;
+            var mir = Math.abs(ti) % 2 === 1;
+            oCtx.save();
+            if (mir) {
+              oCtx.translate(tx + cw, 0);
+              oCtx.scale(-1, 1);
+              oCtx.drawImage(
+                img,
+                0,
+                sy,
+                img.naturalWidth,
+                sh,
+                0,
+                0,
+                cw + 1,
+                dh,
+              );
+            } else {
+              oCtx.drawImage(
+                img,
+                0,
+                sy,
+                img.naturalWidth,
+                sh,
+                tx,
+                0,
+                cw + 1,
+                dh,
+              );
+            }
+            oCtx.restore();
+          }
+          var fPx = Math.max(1, Math.min(offH, Math.round(ch * fNorm)));
+          oCtx.globalCompositeOperation = "destination-in";
+          if (fTopToBot) {
+            var mg1 = oCtx.createLinearGradient(0, 0, 0, fPx);
+            mg1.addColorStop(0, "rgba(0,0,0,0)");
+            mg1.addColorStop(1, "rgba(0,0,0,1)");
+            oCtx.fillStyle = mg1;
+            oCtx.fillRect(0, 0, offW, fPx);
+            oCtx.fillStyle = "rgba(0,0,0,1)";
+            oCtx.fillRect(0, fPx, offW, offH - fPx);
+          } else {
+            var sH = Math.max(0, offH - fPx);
+            oCtx.fillStyle = "rgba(0,0,0,1)";
+            oCtx.fillRect(0, 0, offW, sH);
+            var mg2 = oCtx.createLinearGradient(0, sH, 0, offH);
+            mg2.addColorStop(0, "rgba(0,0,0,1)");
+            mg2.addColorStop(1, "rgba(0,0,0,0)");
+            oCtx.fillStyle = mg2;
+            oCtx.fillRect(0, sH, offW, fPx);
+          }
+          mainCtx.save();
+          mainCtx.globalAlpha = gAlpha;
+          mainCtx.drawImage(off, 0, dy, cw, dh);
+          mainCtx.restore();
+        }
+
+        var audioPlayed = false;
+        function playStarterClip() {
+          if (audioPlayed || freezeMs !== null || !starterAudio) return;
+          starterAudio.volume = 0.88;
+          var p = starterAudio.play();
+          if (p && typeof p.then === "function") {
+            p.then(function () {
+              audioPlayed = true;
+            }).catch(function () {});
+          } else {
+            audioPlayed = true;
+          }
+        }
+
+        function dismiss() {
+          if (starterAudio) {
+            starterAudio.pause();
+          }
+          window.close();
+        }
+
+        window.addEventListener("keydown", function (e) {
+          if (e.key === "Escape") dismiss();
+        });
+        document.addEventListener("click", playStarterClip);
+
+        var tCur = freezeMs !== null ? freezeMs : 0;
+        var prevTs = performance.now();
+        var wheelAngle = 0;
+        var roadScroll = 0;
+
+        function renderFrame(now) {
+          var dtMs =
+            freezeMs !== null ? 0 : Math.min(48, Math.max(0, now - prevTs));
+          prevTs = now;
+          if (freezeMs === null) {
+            tCur = Math.min(DURATION, tCur + dtMs);
+          } else {
+            tCur = freezeMs;
+          }
+          var t = tCur;
+          var dtSec = dtMs / 1000;
+
+          var kayarProg = easeInOutCubic(
+            (t - KAYAR_START) / (KAYAR_OUTER - KAYAR_START),
+          );
+          var projSettle = easeInOutCubic(
+            (t - KAYAR_OUTER) / (PROJ_BLOOM_END - KAYAR_OUTER),
+          );
+
+          if (t < KAYAR_START) {
+            layerFrontDark.style.clipPath = "inset(0% 50% 0% 50%)";
+            layerFrontDark.style.opacity = "0";
+          } else if (t < KAYAR_OUTER) {
+            var cx1 = 39.2 - kayarProg * 8.0;
+            layerFrontDark.style.clipPath =
+              "inset(0% " + cx1.toFixed(2) + "% 0% " + cx1.toFixed(2) + "%)";
+            layerFrontDark.style.opacity = String(
+              easeOutCubic((t - KAYAR_START) / 260),
+            );
+          } else if (t < PROJ_BLOOM_END) {
+            var cx2 = 31.2 * (1 - projSettle);
+            layerFrontDark.style.clipPath =
+              "inset(0% " + cx2.toFixed(2) + "% 0% " + cx2.toFixed(2) + "%)";
+            layerFrontDark.style.opacity = "1";
+          } else {
+            layerFrontDark.style.clipPath = "";
+            layerFrontDark.style.opacity = "1";
+          }
+
+          var signRev = easeOutCubic((t - SIGN_REVEAL) / 500);
+          signMaskTop.style.opacity = String(1 - signRev);
+          if (floorMaskBottom) {
+            floorMaskBottom.style.opacity = String(1 - projSettle);
+          }
+
+          var fLitOp =
+            t >= FRONT_LIT_START
+              ? easeInOutCubic(
+                  (t - FRONT_LIT_START) / (FRONT_LIT_END - FRONT_LIT_START),
+                )
+              : 0;
+          layerFrontLit.style.opacity = String(fLitOp);
+
+          var act1Scale = 1.11;
+          var act1Ty = -2.0;
+          if (t <= PROJ_BLOOM_END) {
+            var p1 = easeInOutCubic(t / PROJ_BLOOM_END);
+            act1Scale = 1.11 - p1 * 0.06;
+            act1Ty = -2.0 + p1 * 1.4;
+          } else if (t < DIP_MID) {
+            var p2 = easeInOutCubic(
+              (t - PROJ_BLOOM_END) / (DIP_MID - PROJ_BLOOM_END),
+            );
+            act1Scale = 1.05 - p2 * 0.04;
+            act1Ty = -0.6 + p2 * 0.6;
+          }
+
+          var frontScOp =
+            t < DIP_OUT_START
+              ? 1
+              : t < DIP_MID
+                ? 1 -
+                  easeInOutCubic(
+                    (t - DIP_OUT_START) / (DIP_MID - DIP_OUT_START),
+                  )
+                : 0;
+          sceneFront.style.opacity = String(frontScOp);
+          sceneFront.style.transform =
+            "translate3d(0," +
+            act1Ty.toFixed(2) +
+            "%,0) scale(" +
+            act1Scale.toFixed(4) +
+            ")";
+
+          var sideScOp =
+            t < DIP_MID
+              ? 0
+              : t < DIP_IN_END
+                ? easeInOutCubic((t - DIP_MID) / (DIP_IN_END - DIP_MID))
+                : 1;
+
+          var drvBlend =
+            t >= DRIVE_START ? easeInOutCubic((t - DRIVE_START) / 900) : 0;
+          layerSideDriving.style.opacity = String(drvBlend);
+
+          var sideSc = 1.01;
+          var sideTx = 0;
+          var rigVibY = 0;
+          if (t >= DIP_MID && t < DRIVE_START) {
+            sideSc =
+              1.01 + clamp01((t - DIP_MID) / (DRIVE_START - DIP_MID)) * 0.018;
+          } else if (t >= DRIVE_START) {
+            var dp = clamp01(
+              (t - DRIVE_START) / (FADE_OUT_START - DRIVE_START),
+            );
+            sideSc = 1.028 + drvBlend * 0.015;
+            sideTx = -0.5 + easeInOutCubic(dp) * 1.3;
+            if (freezeMs === null && drvBlend > 0.05) {
+              rigVibY = Math.sin(t * 0.011) * 0.5 * drvBlend;
+            }
+          }
+
+          sceneSide.style.opacity = String(sideScOp);
+          sceneSide.style.transform =
+            "translate3d(" +
+            sideTx.toFixed(2) +
+            "%,0,0) scale(" +
+            sideSc.toFixed(4) +
+            ")";
+
+          var sheenRaw = (t - DIP_MID) / 700;
+          if (sheenRaw >= 0 && sheenRaw <= 1) {
+            var spPct = -18 + sheenRaw * 136;
+            sideSheen.style.opacity = "0.12";
+            sideSheen.style.background =
+              "linear-gradient(108deg, rgba(255,255,255,0) " +
+              (spPct - 14).toFixed(1) +
+              "%, rgba(255,255,255,0.85) " +
+              spPct.toFixed(1) +
+              "%, rgba(255,255,255,0) " +
+              (spPct + 14).toFixed(1) +
+              "%)";
+          } else {
+            sideSheen.style.opacity = "0";
+          }
+
+          sceneRig.style.transform =
+            "translate3d(0," + rigVibY.toFixed(2) + "px,0)";
+
+          if (shell && t >= FADE_OUT_START) {
+            shell.style.opacity = String(
+              clamp01(1 - (t - FADE_OUT_START) / (DURATION - FADE_OUT_START)),
+            );
+          }
+
+          if (ctx && canvas) {
+            var dpr = Math.min(window.devicePixelRatio || 1, 2);
+            var cw = canvas.clientWidth || 1120;
+            var ch = canvas.clientHeight || 630;
+            var tw = Math.round(cw * dpr);
+            var th = Math.round(ch * dpr);
+            if (canvas.width !== tw || canvas.height !== th) {
+              canvas.width = tw;
+              canvas.height = th;
+            }
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            ctx.clearRect(0, 0, cw, ch);
+
+            if (t < DIP_MID) {
+              if (t >= KAYAR_START && t <= KAYAR_OUTER) {
+                if (kayarProg > 0.01 && kayarProg < 0.995) {
+                  var env = Math.sin(kayarProg * Math.PI) * 0.65;
+                  var hOff = kayarProg * 0.068;
+                  ctx.save();
+                  ctx.globalCompositeOperation = "screen";
+                  [0.39 - hOff, 0.61 + hOff].forEach(function (tipXNorm) {
+                    var tx = tipXNorm * cw;
+                    var ty = (0.774 - kayarProg * 0.016) * ch;
+                    var g = ctx.createRadialGradient(
+                      tx,
+                      ty,
+                      0.5,
+                      tx,
+                      ty,
+                      cw * 0.014,
+                    );
+                    g.addColorStop(
+                      0,
+                      "rgba(255,255,255," + (0.95 * env).toFixed(3) + ")",
+                    );
+                    g.addColorStop(
+                      0.4,
+                      "rgba(224,242,254," + (0.35 * env).toFixed(3) + ")",
+                    );
+                    g.addColorStop(1, "rgba(224,242,254,0)");
+                    ctx.fillStyle = g;
+                    ctx.fillRect(0, 0, cw, ch);
+                  });
+                  ctx.restore();
+                }
+              }
+
+              var cRaw = (t - FRONT_LIT_START) / 800;
+              if (cRaw >= 0 && cRaw <= 1) {
+                var cEnv = Math.sin(cRaw * Math.PI);
+                var gx = (0.44 + easeInOutCubic(cRaw) * 0.12) * cw;
+                var gy = 0.706 * ch;
+                ctx.save();
+                ctx.globalCompositeOperation = "screen";
+                var gg = ctx.createRadialGradient(
+                  gx,
+                  gy,
+                  0.5,
+                  gx,
+                  gy,
+                  cw * 0.03,
+                );
+                gg.addColorStop(
+                  0,
+                  "rgba(255,255,255," + (0.46 * cEnv).toFixed(3) + ")",
+                );
+                gg.addColorStop(
+                  0.45,
+                  "rgba(224,242,254," + (0.12 * cEnv).toFixed(3) + ")",
+                );
+                gg.addColorStop(1, "rgba(224,242,254,0)");
+                ctx.fillStyle = gg;
+                ctx.fillRect(0, 0, cw, ch);
+                ctx.restore();
+              }
+            }
+
+            var dAcc = easeInOutCubic((t - DRIVE_START) / 950);
+            if (t >= DRIVE_START && dAcc > 0.005) {
+              if (freezeMs !== null || dtSec === 0) {
+                var dd = Math.max(0, (t - DRIVE_START) / 1000);
+                roadScroll = dd * 0.82;
+                wheelAngle = dd * 16.5;
+              } else {
+                roadScroll += dtSec * dAcc * 1.26;
+                wheelAngle += dtSec * dAcc * 22.0;
+              }
+
+              if (
+                layerSideDriving &&
+                layerSideDriving.complete &&
+                layerSideDriving.naturalWidth > 0
+              ) {
+                drawFeatheredMirroredBand(
+                  ctx,
+                  roadOffscreen,
+                  layerSideDriving,
+                  cw,
+                  ch,
+                  0.695,
+                  1.0,
+                  0.05,
+                  true,
+                  roadScroll * 1.12,
+                  0.9 * dAcc,
+                );
+                drawFeatheredMirroredBand(
+                  ctx,
+                  skyOffscreen,
+                  layerSideDriving,
+                  cw,
+                  ch,
+                  0.0,
+                  0.245,
+                  0.055,
+                  false,
+                  roadScroll * 0.24,
+                  0.85 * dAcc,
+                );
+              }
+
+              function drawWh(cxN, cyN) {
+                var cx = cxN * cw;
+                var cy = cyN * ch;
+                var rr = cw * 0.0205;
+                ctx.save();
+                ctx.translate(cx, cy);
+                ctx.rotate(wheelAngle);
+                for (var k = 0; k < 8; k++) {
+                  var a = (k * Math.PI) / 4;
+                  ctx.strokeStyle =
+                    "rgba(203,213,225," + (0.16 * dAcc).toFixed(3) + ")";
+                  ctx.lineWidth = 1.4;
+                  ctx.beginPath();
+                  ctx.arc(0, 0, rr * 0.72, a, a + 0.34);
+                  ctx.stroke();
+                  ctx.strokeStyle =
+                    "rgba(15,23,42," + (0.24 * dAcc).toFixed(3) + ")";
+                  ctx.lineWidth = 1.8;
+                  ctx.beginPath();
+                  ctx.arc(0, 0, rr * 0.52, a + 0.18, a + 0.45);
+                  ctx.stroke();
+                }
+                ctx.restore();
+              }
+              drawWh(0.328, 0.65);
+              drawWh(0.691, 0.65);
+
+              ctx.save();
+              ctx.globalCompositeOperation = "screen";
+              for (var si = 0; si < streetLamps.length; si++) {
+                var sl = streetLamps[si];
+                var lNorm =
+                  dtSec > 0
+                    ? (sl.x =
+                        sl.x - dtSec * dAcc * sl.sp < -0.25
+                          ? 1.55
+                          : sl.x - dtSec * dAcc * sl.sp)
+                    : 1.15 - ((roadScroll * 0.56 + si * 0.64) % 1.75);
+                if (lNorm > 0.1 && lNorm < 0.88) {
+                  var lx = lNorm * cw;
+                  var bWash = ctx.createRadialGradient(
+                    lx,
+                    ch * 0.33,
+                    4,
+                    lx,
+                    ch * 0.43,
+                    cw * 0.14,
+                  );
+                  bWash.addColorStop(
+                    0,
+                    "rgba(" + sl.w + "," + (0.1 * dAcc).toFixed(3) + ")",
+                  );
+                  bWash.addColorStop(
+                    0.55,
+                    "rgba(255,255,255," + (0.035 * dAcc).toFixed(3) + ")",
+                  );
+                  bWash.addColorStop(1, "rgba(255,255,255,0)");
+                  ctx.save();
+                  ctx.beginPath();
+                  ctx.rect(cw * 0.115, ch * 0.265, cw * 0.76, ch * 0.32);
+                  ctx.clip();
+                  ctx.fillStyle = bWash;
+                  ctx.fillRect(cw * 0.115, ch * 0.265, cw * 0.76, ch * 0.32);
+                  ctx.restore();
+                }
+              }
+              ctx.restore();
+            }
+          }
+
+          if (freezeMs === null) {
+            if (t >= DURATION) {
+              dismiss();
+              return;
+            }
+            window.requestAnimationFrame(renderFrame);
+          }
+        }
+
+        if (freezeMs !== null) {
+          if (layerSideDriving.complete) {
+            renderFrame(performance.now());
+          } else {
+            layerSideDriving.addEventListener("load", function () {
+              renderFrame(performance.now());
+            });
+            renderFrame(performance.now());
+          }
+        } else {
+          setTimeout(playStarterClip, 100);
+          window.requestAnimationFrame(renderFrame);
+        }
+      })();
+    </script>
+  </body>
+</html>

@@ -1,0 +1,1514 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Test, Sunum & Kök Neden Analiz Stüdyosu — Filo Yakıt Analitiği</title>
+    <style>
+      :root {
+        --bg: #050811;
+        --panel: #0d1424;
+        --panel-2: #131d33;
+        --panel-3: #192642;
+        --border: #22314f;
+        --border-subtle: rgba(51, 65, 85, 0.55);
+        --text: #f8fafc;
+        --muted: #94a3b8;
+        --dim: #64748b;
+        --ok: #10b981;
+        --ok-bg: rgba(16, 185, 129, 0.14);
+        --err: #f43f5e;
+        --err-bg: rgba(244, 63, 94, 0.14);
+        --accent: #38bdf8;
+        --accent-bg: rgba(56, 189, 248, 0.14);
+        --indigo: #818cf8;
+        --warn: #f59e0b;
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        background: radial-gradient(circle at 80% 0%, rgba(16, 185, 129, 0.06), transparent 38%),
+          radial-gradient(circle at 15% 10%, rgba(56, 189, 248, 0.06), transparent 35%),
+          var(--bg);
+        color: var(--text);
+        line-height: 1.5;
+        padding-bottom: 64px;
+        min-height: 100vh;
+      }
+      button, input, select {
+        font-family: inherit;
+      }
+
+      /* Üst Komuta Çubuğu */
+      header {
+        background: rgba(8, 13, 25, 0.88);
+        border-bottom: 1px solid var(--border);
+        padding: 14px 28px;
+        position: sticky;
+        top: 0;
+        z-index: 40;
+        backdrop-filter: blur(14px);
+      }
+      .header-inner {
+        max-width: 1440px;
+        margin: 0 auto;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: 14px;
+      }
+      .brand-row {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .brand-badge {
+        width: 38px;
+        height: 38px;
+        border-radius: 11px;
+        background: linear-gradient(135deg, #10b981, #06b6d4);
+        color: #022c22;
+        font-weight: 900;
+        font-size: 16px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 6px 20px rgba(16, 185, 129, 0.25);
+      }
+      .title h1 {
+        font-size: 16px;
+        font-weight: 800;
+        letter-spacing: -0.01em;
+      }
+      .title p {
+        font-size: 11.5px;
+        color: var(--muted);
+      }
+
+      .toolbar-controls {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+      }
+      .mode-switch {
+        display: inline-flex;
+        padding: 3px;
+        border-radius: 11px;
+        background: #060a14;
+        border: 1px solid var(--border);
+      }
+      .mode-btn {
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--muted);
+        font-size: 12px;
+        font-weight: 600;
+        padding: 6px 12px;
+        border-radius: 8px;
+        cursor: pointer;
+        transition: all 0.16s ease;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .mode-btn:hover {
+        color: #fff;
+      }
+      .mode-btn.active-fast {
+        background: rgba(16, 185, 129, 0.18);
+        color: #6ee7b7;
+        border-color: rgba(16, 185, 129, 0.4);
+      }
+      .mode-btn.active-visual {
+        background: rgba(129, 140, 248, 0.22);
+        color: #e0e7ff;
+        border-color: rgba(129, 140, 248, 0.5);
+        box-shadow: 0 0 18px rgba(129, 140, 248, 0.22);
+      }
+      .speed-select {
+        background: #080d1a;
+        color: #e2e8f0;
+        border: 1px solid rgba(129, 140, 248, 0.45);
+        border-radius: 9px;
+        padding: 6px 10px;
+        font-size: 11.5px;
+        font-weight: 600;
+      }
+      .btn {
+        border-radius: 10px;
+        padding: 8px 14px;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+        border: 1px solid transparent;
+        transition: all 0.15s ease;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+      .btn-ghost {
+        background: var(--panel);
+        border-color: var(--border);
+        color: var(--muted);
+      }
+      .btn-ghost:hover:not(:disabled) {
+        color: #fff;
+        border-color: #475569;
+      }
+      .btn-cat {
+        background: rgba(56, 189, 248, 0.15);
+        border-color: rgba(56, 189, 248, 0.4);
+        color: #7dd3fc;
+      }
+      .btn-cat:hover:not(:disabled) {
+        background: rgba(56, 189, 248, 0.26);
+        color: #fff;
+      }
+      .btn-primary {
+        background: linear-gradient(135deg, #10b981, #059669);
+        color: #022c22;
+        box-shadow: 0 4px 16px rgba(16, 185, 129, 0.25);
+      }
+      .btn-primary:hover:not(:disabled) {
+        filter: brightness(1.08);
+        transform: translateY(-1px);
+      }
+
+      .container {
+        max-width: 1440px;
+        margin: 22px auto;
+        padding: 0 28px;
+        display: grid;
+        gap: 20px;
+      }
+
+      /* Canlı Sunum & Adım Adım Yürütme Sahnesi */
+      .live-stage {
+        background: linear-gradient(145deg, rgba(19, 29, 51, 0.95), rgba(9, 14, 28, 0.96));
+        border: 1px solid rgba(129, 140, 248, 0.45);
+        border-radius: 16px;
+        padding: 20px;
+        box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+        display: none;
+        gap: 16px;
+      }
+      .live-stage.visible {
+        display: grid;
+        animation: fadeSlide 0.25s ease-out;
+      }
+      @keyframes fadeSlide {
+        from { opacity: 0; transform: translateY(-6px); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+      .stage-top {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .stage-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 11.5px;
+        font-weight: 700;
+        color: #c7d2fe;
+        background: rgba(99, 102, 241, 0.2);
+        border: 1px solid rgba(129, 140, 248, 0.4);
+        padding: 4px 11px;
+        border-radius: 999px;
+      }
+      .pulse-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #38bdf8;
+        box-shadow: 0 0 10px #38bdf8;
+        animation: pulseAnim 1s infinite alternate;
+      }
+      @keyframes pulseAnim {
+        from { opacity: 0.4; transform: scale(0.85); }
+        to { opacity: 1; transform: scale(1.2); }
+      }
+      .progress-track {
+        width: 100%;
+        height: 8px;
+        background: #060a14;
+        border-radius: 999px;
+        overflow: hidden;
+        border: 1px solid var(--border);
+      }
+      .progress-fill {
+        height: 100%;
+        background: linear-gradient(90deg, #38bdf8, #818cf8, #10b981);
+        width: 0%;
+        transition: width 0.28s ease;
+      }
+      .stage-grid {
+        display: grid;
+        grid-template-columns: 1.05fr 1.35fr;
+        gap: 16px;
+      }
+      @media (max-width: 980px) {
+        .stage-grid { grid-template-columns: 1fr; }
+      }
+      .stage-card {
+        background: rgba(5, 8, 17, 0.72);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 15px;
+      }
+      .stage-card h4 {
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--muted);
+        margin-bottom: 8px;
+      }
+      .pipeline-steps {
+        display: grid;
+        gap: 8px;
+        margin-top: 10px;
+      }
+      .pipe-item {
+        display: flex;
+        align-items: flex-start;
+        gap: 9px;
+        font-size: 12px;
+        padding: 8px 10px;
+        border-radius: 8px;
+        background: rgba(15, 23, 42, 0.7);
+        border: 1px solid rgba(51, 65, 85, 0.5);
+        color: #cbd5e1;
+      }
+      .pipe-item.done {
+        border-color: rgba(16, 185, 129, 0.45);
+        background: rgba(16, 185, 129, 0.08);
+        color: #ecfdf5;
+      }
+      .pipe-num {
+        width: 20px;
+        height: 20px;
+        border-radius: 50%;
+        background: #1e293b;
+        color: #94a3b8;
+        font-size: 10.5px;
+        font-weight: 800;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+      .pipe-item.done .pipe-num {
+        background: #10b981;
+        color: #022c22;
+      }
+      .live-assert-list {
+        display: grid;
+        gap: 8px;
+        max-height: 250px;
+        overflow-y: auto;
+        padding-right: 4px;
+      }
+      .live-assert-item {
+        padding: 9px 11px;
+        border-radius: 9px;
+        border: 1px solid rgba(51, 65, 85, 0.55);
+        background: rgba(15, 23, 42, 0.6);
+        font-size: 12px;
+        transition: all 0.22s ease;
+      }
+      .live-assert-item.passed {
+        border-color: rgba(16, 185, 129, 0.55);
+        background: rgba(16, 185, 129, 0.11);
+      }
+      .live-assert-item.failed {
+        border-color: rgba(244, 63, 94, 0.65);
+        background: rgba(244, 63, 94, 0.14);
+      }
+
+      /* Kategori Kartları */
+      .cat-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 12px;
+      }
+      .cat-card {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 14px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 10px;
+        cursor: pointer;
+        transition: all 0.16s ease;
+      }
+      .cat-card:hover {
+        border-color: rgba(56, 189, 248, 0.55);
+        transform: translateY(-2px);
+      }
+      .cat-card.active {
+        border-color: var(--ok);
+        background: linear-gradient(180deg, rgba(16, 185, 129, 0.11), rgba(13, 20, 36, 0.95));
+        box-shadow: 0 8px 24px rgba(16, 185, 129, 0.12);
+      }
+      .cat-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .cat-head h3 {
+        font-size: 13px;
+        font-weight: 700;
+        color: #fff;
+      }
+      .cat-count {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11px;
+        font-weight: 700;
+        padding: 2px 7px;
+        border-radius: 999px;
+        background: var(--panel-2);
+        color: var(--accent);
+        white-space: nowrap;
+      }
+      .cat-desc {
+        font-size: 11px;
+        color: var(--muted);
+        line-height: 1.42;
+      }
+      .cat-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding-top: 8px;
+        border-top: 1px solid rgba(51, 65, 85, 0.45);
+      }
+      .mini-run-btn {
+        background: rgba(16, 185, 129, 0.14);
+        border: 1px solid rgba(16, 185, 129, 0.38);
+        color: #6ee7b7;
+        font-size: 11px;
+        font-weight: 700;
+        padding: 4px 10px;
+        border-radius: 7px;
+        cursor: pointer;
+        transition: all 0.14s ease;
+      }
+      .mini-run-btn:hover:not(:disabled) {
+        background: #10b981;
+        color: #022c22;
+      }
+      .mini-run-btn:disabled {
+        opacity: 0.4;
+        cursor: wait;
+      }
+
+      /* Özet Rapor Şeridi */
+      .report-summary-panel {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 18px 20px;
+        display: grid;
+        gap: 14px;
+      }
+      .kpi-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+        gap: 12px;
+      }
+      .kpi {
+        background: rgba(5, 8, 17, 0.65);
+        border: 1px solid var(--border-subtle);
+        border-radius: 12px;
+        padding: 13px 15px;
+      }
+      .kpi span {
+        font-size: 10.5px;
+        color: var(--muted);
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        font-weight: 600;
+      }
+      .kpi strong {
+        display: block;
+        font-size: 23px;
+        margin-top: 3px;
+        font-variant-numeric: tabular-nums;
+      }
+      .kpi small {
+        display: block;
+        font-size: 11px;
+        color: var(--dim);
+        margin-top: 2px;
+      }
+      .segmented-bar {
+        height: 9px;
+        border-radius: 999px;
+        background: #060a14;
+        border: 1px solid var(--border);
+        overflow: hidden;
+        display: flex;
+      }
+      .seg-pass { background: var(--ok); transition: width 0.3s ease; }
+      .seg-fail { background: var(--err); transition: width 0.3s ease; }
+      .seg-idle { background: #1e293b; flex: 1; }
+
+      /* Performans Kutusu */
+      .bench-box {
+        background: linear-gradient(135deg, rgba(13, 20, 36, 0.96), rgba(20, 32, 58, 0.82));
+        border: 1px solid rgba(56, 189, 248, 0.35);
+        border-radius: 14px;
+        padding: 16px 18px;
+      }
+      .bench-box h2 {
+        font-size: 13px;
+        color: var(--accent);
+        margin-bottom: 10px;
+      }
+      .bench-metrics {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+        gap: 10px;
+      }
+      .bench-item {
+        background: rgba(5, 8, 17, 0.68);
+        border: 1px solid var(--border-subtle);
+        border-radius: 9px;
+        padding: 10px 12px;
+      }
+      .bench-item small { color: var(--muted); font-size: 10.5px; display: block; }
+      .bench-item b { font-size: 16px; color: #fff; font-family: ui-monospace, monospace; }
+
+      /* Filtre ve Arama Çubuğu */
+      .filter-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 12px 16px;
+      }
+      .status-tabs {
+        display: inline-flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .tab-pill {
+        background: #070b15;
+        border: 1px solid var(--border);
+        color: var(--muted);
+        font-size: 11.5px;
+        font-weight: 600;
+        padding: 6px 12px;
+        border-radius: 9px;
+        cursor: pointer;
+      }
+      .tab-pill.active {
+        background: var(--accent-bg);
+        color: #7dd3fc;
+        border-color: rgba(56, 189, 248, 0.45);
+      }
+      .search-input {
+        background: #070b15;
+        border: 1px solid var(--border);
+        border-radius: 9px;
+        padding: 7px 12px;
+        color: #fff;
+        font-size: 12px;
+        min-width: 260px;
+      }
+      .search-input:focus {
+        outline: none;
+        border-color: var(--accent);
+      }
+
+      /* Tekil Test Kartları ve Detaylı Rapor Akordeonu */
+      .test-list {
+        display: grid;
+        gap: 10px;
+      }
+      .test-card {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        overflow: hidden;
+        transition: border-color 0.16s ease;
+      }
+      .test-card.status-PASSED { border-left: 4px solid var(--ok); }
+      .test-card.status-FAILED {
+        border-color: rgba(244, 63, 94, 0.55);
+        border-left: 4px solid var(--err);
+      }
+      .test-card.status-RUNNING {
+        border-color: rgba(56, 189, 248, 0.75);
+        border-left: 4px solid var(--accent);
+        box-shadow: 0 0 22px rgba(56, 189, 248, 0.16);
+      }
+      .test-card.status-NOT_RUN { border-left: 4px solid #334155; }
+
+      .test-row-main {
+        padding: 14px 18px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+        cursor: pointer;
+      }
+      .test-row-main:hover {
+        background: rgba(255, 255, 255, 0.015);
+      }
+      .test-info {
+        flex: 1;
+        min-width: 280px;
+        display: grid;
+        gap: 4px;
+      }
+      .test-meta-top {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+      }
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 2.5px 9px;
+        border-radius: 999px;
+        font-size: 10.5px;
+        font-weight: 800;
+        letter-spacing: 0.02em;
+      }
+      .badge-PASSED { background: var(--ok-bg); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.4); }
+      .badge-FAILED { background: var(--err-bg); color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.45); }
+      .badge-RUNNING { background: var(--accent-bg); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.5); }
+      .badge-NOT_RUN { background: rgba(51, 65, 85, 0.35); color: #94a3b8; border: 1px solid rgba(71, 85, 105, 0.5); }
+
+      .cat-pill {
+        font-size: 10.5px;
+        font-weight: 700;
+        padding: 2px 8px;
+        border-radius: 6px;
+        background: var(--panel-2);
+        color: var(--accent);
+      }
+      .fn-code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11px;
+        color: var(--dim);
+      }
+      .test-title-tr {
+        font-size: 14px;
+        font-weight: 700;
+        color: #f8fafc;
+      }
+      .test-desc-tr {
+        font-size: 12.5px;
+        color: #cbd5e1;
+      }
+      .test-actions {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .duration-pill {
+        font-family: ui-monospace, monospace;
+        font-size: 11.5px;
+        color: var(--muted);
+        min-width: 68px;
+        text-align: right;
+      }
+
+      /* Açılır Test Detay ve Kanıt Paneli */
+      .test-detail-drawer {
+        border-top: 1px solid var(--border);
+        background: rgba(5, 8, 17, 0.78);
+        padding: 18px 20px;
+        display: none;
+        gap: 16px;
+      }
+      .test-detail-drawer.open {
+        display: grid;
+      }
+      .detail-cols {
+        display: grid;
+        grid-template-columns: 1fr 1.25fr;
+        gap: 16px;
+      }
+      @media (max-width: 920px) {
+        .detail-cols { grid-template-columns: 1fr; }
+      }
+      .detail-box {
+        background: var(--panel);
+        border: 1px solid var(--border-subtle);
+        border-radius: 11px;
+        padding: 14px;
+      }
+      .detail-box h5 {
+        font-size: 11.5px;
+        font-weight: 700;
+        color: var(--accent);
+        margin-bottom: 10px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .check-list {
+        display: grid;
+        gap: 7px;
+      }
+      .check-row {
+        padding: 8px 10px;
+        border-radius: 8px;
+        background: rgba(5, 8, 17, 0.6);
+        border: 1px solid rgba(51, 65, 85, 0.5);
+        font-size: 11.5px;
+      }
+      .check-row.verified {
+        border-color: rgba(16, 185, 129, 0.4);
+        background: rgba(16, 185, 129, 0.06);
+      }
+      .mono-expr {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11px;
+        color: #e2e8f0;
+        word-break: break-word;
+      }
+      .eval-val {
+        font-family: ui-monospace, monospace;
+        font-size: 11px;
+        color: #6ee7b7;
+        margin-top: 3px;
+      }
+
+      /* Kök Neden Hata Analiz Kutusu */
+      .failure-root-box {
+        background: rgba(69, 10, 22, 0.38);
+        border: 1px solid rgba(244, 63, 94, 0.55);
+        border-radius: 12px;
+        padding: 15px;
+        display: grid;
+        gap: 8px;
+      }
+      .failure-root-box h5 {
+        color: #fda4af;
+        font-size: 12.5px;
+        font-weight: 800;
+      }
+      .code-block {
+        background: #050811;
+        border: 1px solid var(--border);
+        border-radius: 9px;
+        padding: 12px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11px;
+        color: #cbd5e1;
+        overflow-x: auto;
+        white-space: pre;
+        line-height: 1.48;
+      }
+      details summary {
+        cursor: pointer;
+        font-size: 11.5px;
+        font-weight: 600;
+        color: var(--muted);
+        user-select: none;
+      }
+      details summary:hover { color: #fff; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="header-inner">
+        <div class="brand-row">
+          <div class="brand-badge">QA</div>
+          <div class="title">
+            <h1>Test, Algoritma Kanıt ve Kök Neden Stüdyosu</h1>
+            <p>Tekil · Kategori · Toplu Koşu &nbsp;|&nbsp; Sunumda Canlı Adım İzleme &nbsp;|&nbsp; Geliştirici Hızlı Raporlama</p>
+          </div>
+        </div>
+
+        <div class="toolbar-controls">
+          <div class="mode-switch" title="Çalıştırma Modu Seçimi">
+            <button id="modeFastBtn" type="button" class="mode-btn active-fast" onclick="setExecutionMode(false)">
+              ⚡ Hızlı Geliştirici Modu
+            </button>
+            <button id="modeVisualBtn" type="button" class="mode-btn" onclick="setExecutionMode(true)">
+              🎬 Yapılışını Adım Adım Göster
+            </button>
+          </div>
+
+          <select id="stepDelaySelect" class="speed-select" style="display: none" aria-label="Adım Hızı">
+            <option value="400">Hız: Akıcı (0.4 sn/adım)</option>
+            <option value="750" selected>Hız: Sunum (0.75 sn/adım)</option>
+            <option value="1300">Hız: Detaylı Anlatım (1.3 sn/adım)</option>
+          </select>
+
+          <button id="resetBtn" type="button" class="btn btn-ghost" onclick="resetHistory()">
+            ↺ Durumları Sıfırla
+          </button>
+
+          <button id="runCatBtn" type="button" class="btn btn-cat" onclick="runActiveCategory()">
+            ▶ Seçili Kategoriyi Çalıştır
+          </button>
+
+          <button id="runAllBtn" type="button" class="btn btn-primary" onclick="executeRun({ category: 'all' })">
+            ▶▶ Tüm Testleri Çalıştır
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <div class="container">
+      <!-- CANLI SUNUM VE ADIM ADIM TEST SAHNESİ -->
+      <section id="liveStage" class="live-stage" aria-live="polite">
+        <div class="stage-top">
+          <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+            <span class="stage-pill">
+              <span id="stagePulse" class="pulse-dot"></span>
+              <span id="stageStatusLabel">CANLI TEST YÜRÜTÜLÜYOR</span>
+            </span>
+            <strong id="stageTestTitle" style="font-size: 15px; color: #fff;">Test hazırlanıyor...</strong>
+            <span id="stageTestFn" class="fn-code"></span>
+          </div>
+          <div style="display: flex; align-items: center; gap: 12px;">
+            <span id="stageCounter" style="font-family: monospace; font-size: 12px; color: #94a3b8;">0 / 0</span>
+            <button type="button" class="btn btn-ghost" style="padding: 4px 10px; font-size: 11px;" onclick="closeLiveStage()">
+              Sahneyi Gizle ✕
+            </button>
+          </div>
+        </div>
+
+        <div class="progress-track">
+          <div id="stageProgressFill" class="progress-fill"></div>
+        </div>
+
+        <div class="stage-grid">
+          <div class="stage-card">
+            <h4>1. Bu Test Neyi ve Nasıl Doğruluyor?</h4>
+            <p id="stageDesc" style="font-size: 12.5px; color: #e2e8f0; margin-bottom: 8px;"></p>
+            <div id="stagePipeline" class="pipeline-steps"></div>
+          </div>
+
+          <div class="stage-card">
+            <h4>2. Canlı Çalışma Zamanı Kanıtları (Adım Adım Assert Akışı)</h4>
+            <div id="stageAssertions" class="live-assert-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- KATEGORİ SEÇİM VE KATEGORİ BAZLI TOPLU ÇALIŞTIRMA KARTLARI -->
+      <section id="catGrid" class="cat-grid"></section>
+
+      <!-- ÖZET RAPOR VE BAŞARI DAĞILIM PANELİ -->
+      <section class="report-summary-panel">
+        <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;">
+          <div style="font-size: 13px; font-weight: 700; color: #e2e8f0;">
+            📊 Doğrulama Raporu Özeti — <span id="activeScopeLabel" style="color: var(--accent);">Tüm Test Paketleri</span>
+          </div>
+          <div id="lastRunMeta" style="font-size: 11.5px; color: var(--muted);">Henüz koşu yapılmadı veya kayıtlı durum gösteriliyor</div>
+        </div>
+
+        <div class="segmented-bar" title="Geçen / Kalan / Bekleyen Oranı">
+          <div id="barPass" class="seg-pass" style="width: 0%"></div>
+          <div id="barFail" class="seg-fail" style="width: 0%"></div>
+          <div class="seg-idle"></div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi">
+            <span>Kapsamdaki Test</span>
+            <strong id="kpiCatalogTotal">0</strong>
+            <small id="kpiRunCountSub">0 tanesi koşuldu</small>
+          </div>
+          <div class="kpi">
+            <span>Başarılı (Geçti)</span>
+            <strong id="kpiPassed" style="color: var(--ok)">0</strong>
+            <small>Tüm koşulları sağlayan</small>
+          </div>
+          <div class="kpi">
+            <span>Başarısız (Kaldı)</span>
+            <strong id="kpiFailed" style="color: var(--err)">0</strong>
+            <small>Kök neden incelemesi gereken</small>
+          </div>
+          <div class="kpi">
+            <span>Doğrulanan Kural (Assert)</span>
+            <strong id="kpiAssertions" style="color: var(--indigo)">0</strong>
+            <small>Alt-seviye matematik/kontrat kanıtı</small>
+          </div>
+          <div class="kpi">
+            <span>Son Koşu Süresi</span>
+            <strong id="kpiDuration" style="color: var(--accent)">0 ms</strong>
+            <small id="kpiModeUsed">Standart Hız</small>
+          </div>
+        </div>
+      </section>
+
+      <!-- 500 OTOBÜS PERFORMANS TELEMETRİSİ -->
+      <section id="benchSection" class="bench-box" style="display: none">
+        <h2>⚡ 500 Otobüs & 20.000+ İkmal Sıfır-Donma (Non-Freezing) Performans Telemetrisi</h2>
+        <div id="benchMetrics" class="bench-metrics"></div>
+      </section>
+
+      <!-- DURUM FİLTRESİ VE ARAMA ÇUBUĞU -->
+      <section class="filter-bar">
+        <div class="status-tabs">
+          <button type="button" class="tab-pill active" data-st="ALL" onclick="setStatusFilter('ALL')">Tümü</button>
+          <button type="button" class="tab-pill" data-st="PASSED" onclick="setStatusFilter('PASSED')">✓ Geçenler</button>
+          <button type="button" class="tab-pill" data-st="FAILED" onclick="setStatusFilter('FAILED')">✕ Kalanlar (Hata Detaylı)</button>
+          <button type="button" class="tab-pill" data-st="NOT_RUN" onclick="setStatusFilter('NOT_RUN')">⏳ Henüz Koşulmayanlar</button>
+        </div>
+
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+          <input
+            id="searchBox"
+            type="text"
+            class="search-input"
+            placeholder="Test adı, algoritma (Benford, CUSUM, SHAP) veya kural ara..."
+            oninput="renderTestList()"
+          />
+          <button type="button" class="btn btn-ghost" onclick="toggleExpandAll()">
+            Tüm Detayları Aç / Kapat
+          </button>
+        </div>
+      </section>
+
+      <!-- TEKİL TEST KATALOĞU VE DETAYLI KÖK NEDEN KARTLARI -->
+      <section id="testListContainer" class="test-list"></section>
+    </div>
+
+    <script>
+      let catalog = { categories: {}, tests: [], total_catalog_tests: 0, benchmark: null };
+      let activeCategory = 'all';
+      let statusFilter = 'ALL';
+      let visualMode = false;
+      let isRunning = false;
+      let runningNodeIds = new Set();
+      let expandedNodeIds = new Set();
+      let lastRunSummary = null;
+
+      function escapeHtml(str) {
+        return String(str ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      async function studioFetch(path, options = {}) {
+        const headers = Object.assign({}, options.headers || {});
+        if (window.desktopBridge && window.desktopBridge.desktopToken) {
+          headers['X-Desktop-Token'] = window.desktopBridge.desktopToken;
+        }
+        const res = await fetch(path, Object.assign({}, options, { headers }));
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => ({}));
+          throw new Error(errBody.detail || `Sunucu hatası (${res.status})`);
+        }
+        return res;
+      }
+
+      async function init() {
+        const [catRes, latestRes] = await Promise.all([
+          studioFetch('/api/catalog'),
+          studioFetch('/api/latest'),
+        ]);
+        catalog = await catRes.json();
+        lastRunSummary = await latestRes.json();
+        renderAll();
+      }
+
+      function setExecutionMode(enableVisual) {
+        visualMode = Boolean(enableVisual);
+        document.getElementById('modeFastBtn').className =
+          'mode-btn ' + (!visualMode ? 'active-fast' : '');
+        document.getElementById('modeVisualBtn').className =
+          'mode-btn ' + (visualMode ? 'active-visual' : '');
+        document.getElementById('stepDelaySelect').style.display = visualMode ? 'inline-block' : 'none';
+      }
+
+      function selectCategory(catKey) {
+        activeCategory = catKey;
+        renderAll();
+      }
+
+      function setStatusFilter(st) {
+        statusFilter = st;
+        document.querySelectorAll('.tab-pill').forEach((btn) => {
+          btn.classList.toggle('active', btn.getAttribute('data-st') === st);
+        });
+        renderTestList();
+      }
+
+      function toggleCardExpand(nodeid) {
+        if (expandedNodeIds.has(nodeid)) {
+          expandedNodeIds.delete(nodeid);
+        } else {
+          expandedNodeIds.add(nodeid);
+        }
+        renderTestList();
+      }
+
+      function toggleExpandAll() {
+        const visible = getFilteredTests();
+        const allOpen = visible.length > 0 && visible.every((t) => expandedNodeIds.has(t.nodeid));
+        if (allOpen) {
+          visible.forEach((t) => expandedNodeIds.delete(t.nodeid));
+        } else {
+          visible.forEach((t) => expandedNodeIds.add(t.nodeid));
+        }
+        renderTestList();
+      }
+
+      function closeLiveStage() {
+        document.getElementById('liveStage').classList.remove('visible');
+      }
+
+      async function resetHistory() {
+        if (isRunning) return;
+        const res = await studioFetch('/api/reset-history', { method: 'POST' });
+        catalog = await res.json();
+        lastRunSummary = null;
+        expandedNodeIds.clear();
+        closeLiveStage();
+        renderAll();
+      }
+
+      function runActiveCategory() {
+        executeRun({ category: activeCategory });
+      }
+
+      function runSingleTest(event, nodeid) {
+        if (event) event.stopPropagation();
+        expandedNodeIds.add(nodeid);
+        executeRun({ nodeids: [nodeid] });
+      }
+
+      function runCategoryDirect(event, catKey) {
+        if (event) event.stopPropagation();
+        activeCategory = catKey;
+        executeRun({ category: catKey });
+      }
+
+      function setButtonsDisabled(disabled) {
+        isRunning = disabled;
+        ['resetBtn', 'runCatBtn', 'runAllBtn'].forEach((id) => {
+          const el = document.getElementById(id);
+          if (el) el.disabled = disabled;
+        });
+        document.querySelectorAll('.mini-run-btn').forEach((b) => {
+          b.disabled = disabled;
+        });
+      }
+
+      function renderLiveStageForTest(testItem, completedCount, totalExpected) {
+        const stage = document.getElementById('liveStage');
+        stage.classList.add('visible');
+        document.getElementById('stagePulse').style.background = '#38bdf8';
+        document.getElementById('stageStatusLabel').textContent = visualMode
+          ? 'SUNUM MODU · ADIM ADIM CANLI İZLEME'
+          : 'HIZLI KOŞU YÜRÜTÜLÜYOR';
+        document.getElementById('stageTestTitle').textContent = testItem.title_tr || testItem.name;
+        document.getElementById('stageTestFn').textContent = testItem.name;
+        document.getElementById('stageCounter').textContent = `İlerleme: ${completedCount} / ${totalExpected}`;
+        const pct = totalExpected > 0 ? Math.round((completedCount / totalExpected) * 100) : 10;
+        document.getElementById('stageProgressFill').style.width = `${pct}%`;
+
+        document.getElementById('stageDesc').textContent =
+          testItem.description_tr || 'Test adımları yürütülüyor...';
+
+        const steps = testItem.execution_steps_tr || [];
+        document.getElementById('stagePipeline').innerHTML = steps
+          .map(
+            (s, idx) => `
+            <div class="pipe-item ${idx === 0 ? 'done' : ''}" id="stage-pipe-${idx}">
+              <span class="pipe-num">${idx + 1}</span>
+              <span>${escapeHtml(s)}</span>
+            </div>
+          `
+          )
+          .join('');
+
+        const planned = testItem.planned_assertions || [];
+        if (planned.length === 0) {
+          document.getElementById('stageAssertions').innerHTML =
+            '<div class="live-assert-item">Alt süreç ve çıkış kodu doğrulanıyor...</div>';
+        } else {
+          document.getElementById('stageAssertions').innerHTML = planned
+            .map(
+              (a, i) => `
+              <div class="live-assert-item" id="live-assert-line-${a.lineno}-${i}" data-lineno="${a.lineno}">
+                <div style="display:flex;justify-content:space-between;gap:8px;">
+                  <span class="mono-expr">Satır ${a.lineno}: assert ${escapeHtml(a.expr)}</span>
+                  <span class="assert-status-tag" style="font-size:11px;color:#94a3b8;font-weight:700;">⏳ Bekliyor</span>
+                </div>
+                <div style="font-size:11px;color:#94a3b8;margin-top:2px;">${escapeHtml(a.explanation_tr)}</div>
+                <div class="eval-val" style="display:none;"></div>
+              </div>
+            `
+            )
+            .join('');
+        }
+      }
+
+      function markLiveAssertionPassed(evt) {
+        const container = document.getElementById('stageAssertions');
+        const candidates = container.querySelectorAll(`[data-lineno="${evt.lineno}"]`);
+        let target = null;
+        candidates.forEach((el) => {
+          if (!target && !el.classList.contains('passed')) target = el;
+        });
+        if (!target && candidates.length > 0) target = candidates[0];
+
+        if (target) {
+          target.classList.add('passed');
+          const tag = target.querySelector('.assert-status-tag');
+          if (tag) {
+            tag.textContent = '✓ DOĞRULANDI';
+            tag.style.color = '#6ee7b7';
+          }
+          const evBox = target.querySelector('.eval-val');
+          if (evBox) {
+            evBox.style.display = 'block';
+            evBox.textContent = `Gerçekleşen: ${evt.evaluated}`;
+          }
+          target.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        } else {
+          const div = document.createElement('div');
+          div.className = 'live-assert-item passed';
+          div.innerHTML = `
+            <div style="display:flex;justify-content:space-between;gap:8px;">
+              <span class="mono-expr">Satır ${evt.lineno}: assert ${escapeHtml(evt.expr)}</span>
+              <span style="font-size:11px;color:#6ee7b7;font-weight:700;">✓ DOĞRULANDI</span>
+            </div>
+            <div class="eval-val">Gerçekleşen: ${escapeHtml(evt.evaluated)}</div>
+          `;
+          container.appendChild(div);
+        }
+
+        // İşlem hattı adımlarını ilerlet
+        document.querySelectorAll('#stagePipeline .pipe-item').forEach((el) => el.classList.add('done'));
+      }
+
+      async function executeRun(opts) {
+        if (isRunning) return;
+        setButtonsDisabled(true);
+
+        const delayMs = visualMode
+          ? Number(document.getElementById('stepDelaySelect').value || 750)
+          : 0;
+
+        const payload = {
+          category: opts.category || 'all',
+          nodeids: opts.nodeids || null,
+          visual_mode: visualMode,
+          step_delay_ms: delayMs,
+        };
+
+        let totalExpected = opts.nodeids ? opts.nodeids.length : 1;
+        let completedCount = 0;
+
+        if (visualMode) {
+          document.getElementById('liveStage').classList.add('visible');
+          document.getElementById('stageStatusLabel').textContent = 'TEST ORTAMI BAŞLATILIYOR...';
+          document.getElementById('stageProgressFill').style.width = '4%';
+        }
+
+        try {
+          const res = await studioFetch('/api/run-stream', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder('utf-8');
+          let buffer = '';
+
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split('\n');
+            buffer = lines.pop() || '';
+
+            for (const line of lines) {
+              if (!line.trim()) continue;
+              let evt;
+              try {
+                evt = JSON.parse(line);
+              } catch {
+                continue;
+              }
+
+              if (evt.event === 'session_start') {
+                totalExpected = evt.total_expected || totalExpected;
+                (evt.queued_nodeids || []).forEach((nid) => runningNodeIds.add(nid));
+                renderTestList();
+              } else if (evt.event === 'test_start') {
+                runningNodeIds.add(evt.nodeid);
+                const found = catalog.tests.find((t) => t.nodeid === evt.nodeid) || evt;
+                if (visualMode) {
+                  renderLiveStageForTest(found, completedCount, totalExpected);
+                }
+                renderTestList();
+              } else if (evt.event === 'assertion_pass') {
+                if (visualMode) {
+                  markLiveAssertionPassed(evt);
+                }
+              } else if (evt.event === 'test_finish') {
+                completedCount += 1;
+                runningNodeIds.delete(evt.nodeid);
+                const idx = catalog.tests.findIndex((t) => t.nodeid === evt.nodeid);
+                if (idx !== -1) {
+                  catalog.tests[idx] = Object.assign({}, catalog.tests[idx], {
+                    status: evt.status,
+                    duration_ms: evt.duration_ms,
+                    passed_assertions: evt.passed_assertions || [],
+                    failure_analysis: evt.failure_analysis || null,
+                    error_detail: evt.error_detail || null,
+                  });
+                }
+                if (evt.status === 'FAILED') {
+                  expandedNodeIds.add(evt.nodeid);
+                }
+                if (visualMode) {
+                  const pct = Math.round((completedCount / Math.max(totalExpected, 1)) * 100);
+                  document.getElementById('stageProgressFill').style.width = `${pct}%`;
+                  document.getElementById('stageCounter').textContent = `Tamamlanan: ${completedCount} / ${totalExpected}`;
+                }
+                renderSummaryAndCategories();
+                renderTestList();
+              } else if (evt.event === 'run_complete') {
+                runningNodeIds.clear();
+                catalog = evt.catalog;
+                lastRunSummary = evt.report;
+                if (visualMode) {
+                  const failedCnt = evt.report.failed || 0;
+                  document.getElementById('stagePulse').style.background =
+                    failedCnt > 0 ? '#f43f5e' : '#10b981';
+                  document.getElementById('stageStatusLabel').textContent =
+                    failedCnt > 0
+                      ? `KOŞU TAMAMLANDI (${failedCnt} HATA SAPTANDI)`
+                      : `TÜM ADIMLAR DOĞRULANDI (${evt.report.passed}/${evt.report.total_tests} GEÇTİ)`;
+                  document.getElementById('stageProgressFill').style.width = '100%';
+                }
+                renderAll();
+              }
+            }
+          }
+        } catch (err) {
+          alert('Test çalıştırma hatası: ' + String(err));
+        } finally {
+          runningNodeIds.clear();
+          setButtonsDisabled(false);
+          renderAll();
+        }
+      }
+
+      function getFilteredTests() {
+        const q = (document.getElementById('searchBox')?.value || '').trim().toLocaleLowerCase('tr-TR');
+        return (catalog.tests || []).filter((t) => {
+          if (activeCategory !== 'all' && t.category !== activeCategory) return false;
+          if (statusFilter !== 'ALL' && t.status !== statusFilter) return false;
+          if (q) {
+            const hay = `${t.title_tr} ${t.name} ${t.description_tr} ${t.category_title}`.toLocaleLowerCase('tr-TR');
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+      }
+
+      function renderSummaryAndCategories() {
+        const cats = catalog.categories || {};
+        const grid = document.getElementById('catGrid');
+        grid.innerHTML = Object.entries(cats)
+          .map(([key, info]) => {
+            const isAct = activeCategory === key;
+            const total = info.total_count || 0;
+            const pass = info.passed_count || 0;
+            const fail = info.failed_count || 0;
+            return `
+              <div class="cat-card ${isAct ? 'active' : ''}" onclick="selectCategory('${key}')">
+                <div style="display:grid;gap:6px;">
+                  <div class="cat-head">
+                    <h3>${escapeHtml(info.title)}</h3>
+                    <span class="cat-count">${total} Test</span>
+                  </div>
+                  <p class="cat-desc">${escapeHtml(info.description)}</p>
+                </div>
+                <div class="cat-footer">
+                  <span style="font-size:11px;font-family:monospace;color:${fail > 0 ? '#fda4af' : pass > 0 ? '#6ee7b7' : '#64748b'};">
+                    ${pass}/${total} Geçti${fail > 0 ? ` · ${fail} Kaldı` : ''}
+                  </span>
+                  <button
+                    type="button"
+                    class="mini-run-btn"
+                    ${isRunning ? 'disabled' : ''}
+                    onclick="runCategoryDirect(event, '${key}')"
+                  >
+                    ▶ Çalıştır
+                  </button>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+
+        // Seçili kategori kapsamındaki özet metrikler
+        const scopedTests =
+          activeCategory === 'all'
+            ? catalog.tests || []
+            : (catalog.tests || []).filter((t) => t.category === activeCategory);
+
+        const totalScoped = scopedTests.length;
+        const passedScoped = scopedTests.filter((t) => t.status === 'PASSED').length;
+        const failedScoped = scopedTests.filter((t) => t.status === 'FAILED').length;
+        const ranScoped = passedScoped + failedScoped;
+        const totalAssertionsCount = scopedTests.reduce(
+          (acc, t) =>
+            acc +
+            ((t.passed_assertions && t.passed_assertions.length > 0)
+              ? t.passed_assertions.length
+              : t.status === 'PASSED'
+                ? t.planned_assertion_count || 1
+                : 0),
+          0
+        );
+
+        document.getElementById('activeScopeLabel').textContent =
+          cats[activeCategory]?.title || activeCategory;
+        document.getElementById('runCatBtn').textContent =
+          activeCategory === 'all'
+            ? '▶ Seçili Kategoriyi Çalıştır (Tümü)'
+            : `▶ '${cats[activeCategory]?.short_title || activeCategory}' Paketini Çalıştır`;
+
+        document.getElementById('kpiCatalogTotal').textContent = totalScoped;
+        document.getElementById('kpiRunCountSub').textContent = `${ranScoped} / ${totalScoped} test koşuldu`;
+        document.getElementById('kpiPassed').textContent = passedScoped;
+        document.getElementById('kpiFailed').textContent = failedScoped;
+        document.getElementById('kpiAssertions').textContent = totalAssertionsCount;
+
+        const passPct = totalScoped > 0 ? (passedScoped / totalScoped) * 100 : 0;
+        const failPct = totalScoped > 0 ? (failedScoped / totalScoped) * 100 : 0;
+        document.getElementById('barPass').style.width = `${passPct}%`;
+        document.getElementById('barFail').style.width = `${failPct}%`;
+
+        if (lastRunSummary && lastRunSummary.generated_at) {
+          document.getElementById('kpiDuration').textContent = `${Math.round(
+            lastRunSummary.total_duration_ms || 0
+          ).toLocaleString('tr-TR')} ms`;
+          document.getElementById('kpiModeUsed').textContent = lastRunSummary.visual_mode
+            ? '🎬 Sunum (Yavaşlatılmış Adım)'
+            : '⚡ Geliştirici Tam Hız';
+          const dt = new Date(lastRunSummary.generated_at).toLocaleTimeString('tr-TR');
+          document.getElementById('lastRunMeta').textContent =
+            `Son koşu: ${dt} · Koşulan: ${lastRunSummary.total_tests} test (%${lastRunSummary.pass_rate_pct} başarı)`;
+        }
+
+        // Performans kutusu
+        const bench = catalog.benchmark || (lastRunSummary && lastRunSummary.benchmark);
+        const benchSec = document.getElementById('benchSection');
+        if (bench && (activeCategory === 'all' || activeCategory === 'performans')) {
+          benchSec.style.display = 'block';
+          document.getElementById('benchMetrics').innerHTML = `
+            <div class="bench-item"><small>Test Edilen Filo Ölçeği</small><b>${bench.bus_count} Otobüs (${bench.total_transactions.toLocaleString('tr-TR')} İkmal)</b></div>
+            <div class="bench-item"><small>Vektörel ETL Alım Hızı</small><b>${bench.throughput_rows_per_sec.toLocaleString('tr-TR')} satır/sn</b></div>
+            <div class="bench-item"><small>Çift Motor ML + SHAP Süresi</small><b>${bench.ml_shap_duration_ms} ms</b></div>
+            <div class="bench-item"><small>Overview KPI API Yanıtı</small><b>${bench.api_overview_latency_ms} ms</b></div>
+            <div class="bench-item"><small>Sayfalı Tablo API Yanıtı</small><b>${bench.api_paginated_latency_ms} ms</b></div>
+          `;
+        } else {
+          benchSec.style.display = 'none';
+        }
+      }
+
+      function statusBadgeText(st) {
+        if (st === 'RUNNING') return '⚡ ÇALIŞIYOR...';
+        if (st === 'PASSED') return '✓ GEÇTİ';
+        if (st === 'FAILED') return '✕ KALDI';
+        return '⏳ HAZIR';
+      }
+
+      function renderTestList() {
+        const listEl = document.getElementById('testListContainer');
+        const items = getFilteredTests();
+
+        if (items.length === 0) {
+          listEl.innerHTML = `
+            <div style="background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:32px;text-align:center;color:var(--muted);font-size:13px;">
+              Seçili kategori veya filtreye uyan test senaryosu bulunamadı.
+            </div>
+          `;
+          return;
+        }
+
+        listEl.innerHTML = items
+          .map((t) => {
+            const effectiveStatus = runningNodeIds.has(t.nodeid) ? 'RUNNING' : t.status || 'NOT_RUN';
+            const isOpen = expandedNodeIds.has(t.nodeid);
+            const runtimeMap = new Map();
+            (t.passed_assertions || []).forEach((pa) => {
+              runtimeMap.set(pa.lineno, pa.evaluated);
+            });
+
+            const stepsHtml = (t.execution_steps_tr || [])
+              .map(
+                (stepTxt, idx) => `
+                  <div class="check-row ${effectiveStatus === 'PASSED' ? 'verified' : ''}">
+                    <strong style="color:var(--accent);">Adım ${idx + 1}:</strong> ${escapeHtml(stepTxt)}
+                  </div>
+                `
+              )
+              .join('');
+
+            const checksHtml = (t.planned_assertions || [])
+              .map((a) => {
+                const evalVal = runtimeMap.get(a.lineno);
+                const verified = Boolean(evalVal) || effectiveStatus === 'PASSED';
+                return `
+                  <div class="check-row ${verified ? 'verified' : ''}">
+                    <div style="display:flex;justify-content:space-between;gap:8px;">
+                      <span class="mono-expr">Satır ${a.lineno}: assert ${escapeHtml(a.expr)}</span>
+                      <span style="font-size:10.5px;font-weight:700;color:${verified ? '#6ee7b7' : '#94a3b8'};">
+                        ${verified ? '✓ Geçti' : 'Planlanan Kontrol'}
+                      </span>
+                    </div>
+                    <div style="color:var(--muted);margin-top:2px;">${escapeHtml(a.explanation_tr)}</div>
+                    ${evalVal ? `<div class="eval-val">Çalışma Zamanı Kanıtı: ${escapeHtml(evalVal)}</div>` : ''}
+                  </div>
+                `;
+              })
+              .join('');
+
+            let failureHtml = '';
+            if (effectiveStatus === 'FAILED' && (t.failure_analysis || t.error_detail)) {
+              const fa = t.failure_analysis || {};
+              const diffs = (fa.diff_explanation || []).join('\n');
+              failureHtml = `
+                <div class="failure-root-box">
+                  <h5>❌ Neden Geçmedi? — Kök Neden Analizi (${escapeHtml(fa.error_type || 'Test Hatası')})</h5>
+                  ${
+                    fa.failed_expression
+                      ? `<div style="font-size:12px;color:#fecdd3;"><strong>Kırılan Koşul:</strong> <code class="mono-expr">${escapeHtml(fa.failed_expression)}</code></div>`
+                      : ''
+                  }
+                  ${
+                    fa.location
+                      ? `<div style="font-size:11.5px;color:#fda4af;"><strong>Konum:</strong> ${escapeHtml(fa.location)}</div>`
+                      : ''
+                  }
+                  ${
+                    diffs
+                      ? `<pre class="code-block" style="border-color:rgba(244,63,94,0.45);color:#fecdd3;">${escapeHtml(diffs)}</pre>`
+                      : ''
+                  }
+                  ${
+                    t.error_detail
+                      ? `<details><summary>Tam Hata İzini (Traceback) Göster</summary><pre class="code-block" style="margin-top:8px;">${escapeHtml(t.error_detail)}</pre></details>`
+                      : ''
+                  }
+                </div>
+              `;
+            }
+
+            return `
+              <article class="test-card status-${effectiveStatus}">
+                <div class="test-row-main" onclick="toggleCardExpand('${t.nodeid}')">
+                  <div class="test-info">
+                    <div class="test-meta-top">
+                      <span class="badge badge-${effectiveStatus}">${statusBadgeText(effectiveStatus)}</span>
+                      <span class="cat-pill">${escapeHtml(t.category_title)}</span>
+                      <span class="fn-code">${escapeHtml(t.name)}</span>
+                    </div>
+                    <div class="test-title-tr">${escapeHtml(t.title_tr)}</div>
+                    <div class="test-desc-tr">${escapeHtml(t.description_tr || 'Açıklama bulunmuyor.')}</div>
+                  </div>
+
+                  <div class="test-actions">
+                    <span class="duration-pill">
+                      ${t.duration_ms != null ? `${Number(t.duration_ms).toFixed(1)} ms` : `${t.planned_assertion_count} kontrol`}
+                    </span>
+                    <button
+                      type="button"
+                      class="mini-run-btn"
+                      ${isRunning ? 'disabled' : ''}
+                      onclick="runSingleTest(event, '${t.nodeid}')"
+                      title="Yalnızca bu testi çalıştır"
+                    >
+                      ▶ Tekil Çalıştır
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-ghost"
+                      style="padding:5px 10px;font-size:11px;"
+                      onclick="event.stopPropagation(); toggleCardExpand('${t.nodeid}')"
+                    >
+                      ${isOpen ? 'Gizle ▴' : 'Ne Yapıyor? ▾'}
+                    </button>
+                  </div>
+                </div>
+
+                <div class="test-detail-drawer ${isOpen ? 'open' : ''}">
+                  ${failureHtml}
+
+                  <div class="detail-cols">
+                    <div class="detail-box">
+                      <h5>
+                        <span>🎯 Testin Yapılış Adımları (Senaryo Akışı)</span>
+                        <span style="color:var(--dim);font-weight:500;">${escapeHtml(t.file_path)}:${t.line_no}</span>
+                      </h5>
+                      <div class="check-list">${stepsHtml}</div>
+                    </div>
+
+                    <div class="detail-box">
+                      <h5>
+                        <span>✅ Doğrulanan Koşullar & Kanıtlar (${t.planned_assertion_count} Assert)</span>
+                      </h5>
+                      <div class="check-list">
+                        ${checksHtml || '<div class="check-row">Bu test alt süreç dönüş kodunu doğrular.</div>'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <details>
+                    <summary>📄 Testin Python Kaynak Kodunu İncele (${escapeHtml(t.name)})</summary>
+                    <pre class="code-block" style="margin-top:8px;">${escapeHtml(t.source_code)}</pre>
+                  </details>
+                </div>
+              </article>
+            `;
+          })
+          .join('');
+      }
+
+      function renderAll() {
+        renderSummaryAndCategories();
+        renderTestList();
+      }
+
+      init();
+    </script>
+  </body>
+</html>

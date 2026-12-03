@@ -1,0 +1,44 @@
+{
+  "name": "belediye-filo-yakit-desktop",
+  "version": "0.1.0",
+  "description": "Belediye Filo Yakıt Analizi ve Karar Destek Sistemi - Güvenli Masaüstü (.exe) Kabuğu",
+  "license": "MIT",
+  "main": "main.cjs",
+  "scripts": {
+    "prepare-paths": "node write-paths.cjs",
+    "start": "node write-paths.cjs && electron .",
+    "pack:exe": "node write-paths.cjs && electron-builder --win dir --c.electronDist=node_modules/electron/dist"
+  },
+  "build": {
+    "appId": "tr.bel.filoyakit.analiz",
+    "productName": "BelediyeFiloYakitAnalizi",
+    "asar": true,
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "splash.html",
+      "assets/**/*",
+      "workspace-paths.json",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../frontend/dist",
+        "to": "frontend-dist"
+      }
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "win": {
+      "target": [
+        "dir"
+      ],
+      "signAndEditExecutable": false
+    }
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  }
+}
