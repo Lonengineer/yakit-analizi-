@@ -1,0 +1,43 @@
+{
+  "appId": "tr.bel.filoyakit.analiz",
+  "productName": "BelediyeFiloYakitAnalizi",
+  "asar": true,
+  "extraMetadata": {
+    "main": "dist-electron/main.cjs"
+  },
+  "files": [
+    "dist-electron/**/*",
+    "package.json"
+  ],
+  "extraResources": [
+    {
+      "from": "../frontend/dist",
+      "to": "frontend-dist"
+    },
+    {
+      "from": "backend-dist/fuel-backend",
+      "to": "backend"
+    }
+  ],
+  "directories": {
+    "output": "release"
+  },
+  "win": {
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      }
+    ],
+    "signAndEditExecutable": false
+  },
+  "nsis": {
+    "oneClick": false,
+    "perMachine": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "Belediye Filo Yakıt Analizi",
+    "artifactName": "BelediyeFiloYakitAnalizi-Setup-${version}.exe"
+  }
+}

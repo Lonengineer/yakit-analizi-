@@ -27,7 +27,7 @@ def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
         title=settings.app_name,
-        version="0.1.0",
+        version="1.0.1",
         description="Faz 1: Veri Kalite Hattı ve Ayrıştırılmış CNG / Motorin XAI Anomali Motorları",
         lifespan=lifespan,
     )

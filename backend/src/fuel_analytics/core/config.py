@@ -1,9 +1,21 @@
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _default_database_url() -> str:
+    """Dondurulmuş (.exe) kurulumda kullanıcıya özel veri dizinini, geliştirme modunda depo kökünü kullanır."""
+    if getattr(sys, "frozen", False):
+        data_dir = Path.home() / "AppData" / "Roaming" / "BelediyeFiloYakitAnalizi" / "data"
+        data_dir.mkdir(parents=True, exist_ok=True)
+        return f"sqlite+aiosqlite:///{(data_dir / 'fuel_analytics.db').as_posix()}"
+    parents = Path(__file__).resolve().parents
+    base = parents[3] if len(parents) > 3 else Path.cwd()
+    return f"sqlite+aiosqlite:///{(base / 'fuel_analytics.db').as_posix()}"
 
 
 class Settings(BaseSettings):
@@ -22,11 +34,7 @@ class Settings(BaseSettings):
     desktop_token: str | None = Field(default=None)
 
     # Varsayılan yerel yüksek performanslı SQLite (WAL modu) - üretimde asyncpg Postgres URL
-    database_url: str = Field(
-        default_factory=lambda: (
-            f"sqlite+aiosqlite:///{(Path(__file__).resolve().parents[3] / 'fuel_analytics.db').as_posix()}"
-        )
-    )
+    database_url: str = Field(default_factory=_default_database_url)
 
     # Yüksek ölçeklenebilir toplu alım (batch/chunk) parametreleri
     ingestion_batch_size: int = Field(default=2000, ge=100, le=50000)

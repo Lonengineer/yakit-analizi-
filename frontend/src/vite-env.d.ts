@@ -2,6 +2,7 @@
 
 interface DesktopBridge {
   isDesktop: boolean;
+  isStandalone?: boolean;
   apiBaseUrl: string;
   desktopToken: string;
   openTestStudio: () => Promise<{ opened: boolean; url: string }>;

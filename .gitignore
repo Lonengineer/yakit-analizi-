@@ -30,7 +30,12 @@ frontend/dist/
 frontend/playwright-report/
 frontend/test-results/
 desktop/release/
+desktop/backend-dist/
+desktop/dist-electron/
 desktop/workspace-paths.json
+backend/build/
+backend/dist/
+backend/*.spec
 test-studio/ui-dist/
 
 # Ortam değişkenleri ve işletim sistemi

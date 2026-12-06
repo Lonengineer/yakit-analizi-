@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import math
+import sys
 import time
 from datetime import UTC, date, timedelta
 from pathlib import Path
@@ -777,7 +778,11 @@ def _dto_to_smart_report_schema(rep: Any, dry_run: bool) -> SmartImportReportSch
 
 
 def _get_anonim_veriler_dir() -> Path:
-    return Path(__file__).resolve().parents[4] / "anonim_veriler"
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent / "anonim_veriler"
+    parents = Path(__file__).resolve().parents
+    base = parents[4] if len(parents) > 4 else Path.cwd()
+    return base / "anonim_veriler"
 
 
 @router.get("/ingestion/workspace-files", response_model=list[WorkspaceExcelFileSchema])

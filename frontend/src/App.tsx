@@ -176,6 +176,7 @@ function AppShell(): React.ReactElement {
 
   const totalAnoms = (ov?.cng_anomalies_count ?? 0) + (ov?.diesel_anomalies_count ?? 0);
   const isDesktopApp = typeof window !== 'undefined' && Boolean(window.desktopBridge?.isDesktop);
+  const showTestStudio = !(typeof window !== 'undefined' && window.desktopBridge?.isStandalone);
 
   const handleOpenTestStudio = async (): Promise<void> => {
     if (window.desktopBridge?.openTestStudio) {
@@ -375,19 +376,23 @@ function AppShell(): React.ReactElement {
           />
 
           <div className="p-2.5 border-t border-[var(--border-subtle)] space-y-1.5">
-            <SidebarTooltip enabled={sidebarCollapsed} label="Test ve Tutarlılık Stüdyosu">
-              <button
-                type="button"
-                onClick={() => void handleOpenTestStudio()}
-                aria-label="Test ve Tutarlılık Stüdyosu"
-                className={`w-full ${
-                  sidebarCollapsed ? 'p-2 justify-center' : 'px-2.5 py-1.5 justify-start'
-                } rounded-md text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition flex items-center gap-2`}
-              >
-                <FlaskConical className="w-3.5 h-3.5 shrink-0" />
-                {!sidebarCollapsed && <span className="truncate">Test ve Tutarlılık Stüdyosu</span>}
-              </button>
-            </SidebarTooltip>
+            {showTestStudio && (
+              <SidebarTooltip enabled={sidebarCollapsed} label="Test ve Tutarlılık Stüdyosu">
+                <button
+                  type="button"
+                  onClick={() => void handleOpenTestStudio()}
+                  aria-label="Test ve Tutarlılık Stüdyosu"
+                  className={`w-full ${
+                    sidebarCollapsed ? 'p-2 justify-center' : 'px-2.5 py-1.5 justify-start'
+                  } rounded-md text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition flex items-center gap-2`}
+                >
+                  <FlaskConical className="w-3.5 h-3.5 shrink-0" />
+                  {!sidebarCollapsed && (
+                    <span className="truncate">Test ve Tutarlılık Stüdyosu</span>
+                  )}
+                </button>
+              </SidebarTooltip>
+            )}
 
             <div
               className={`flex items-center ${
@@ -580,7 +585,7 @@ function AppShell(): React.ReactElement {
           coords={contextCoords}
           onClose={() => setContextCoords(null)}
           onOpenSearch={() => setPaletteOpen(true)}
-          onOpenTestStudio={() => void handleOpenTestStudio()}
+          onOpenTestStudio={showTestStudio ? () => void handleOpenTestStudio() : undefined}
           onReplaySplash={() => setSplashOpen(true)}
         />
 

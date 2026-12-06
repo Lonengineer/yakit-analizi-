@@ -1,5 +1,15 @@
 # Sürüm Notları
 
+## v1.0.1 — Bağımsız Kurulum Sürümü (Windows Setup .exe)
+
+Bu kurulum dosyasına (`Setup .exe`) sahip herkesin ek bir kurulum yapmadan uygulamayı kendi Windows bilgisayarında doğrudan çalıştırabileceği kapalı kaynaklı sürüm yayımlandı.
+
+### Öne Çıkan Yenilikler
+- **Tek tıkla kurulabilen bağımsız Windows kurulum paketi (`Setup .exe`):** Python veya ek kurulum gerektirmeden bu kurulum dosyasına sahip herkesin herhangi bir Windows bilgisayarda uygulamayı doğrudan kurup çalıştırabilmesi sağlandı.
+- **Kapalı kaynaklı derlenmiş dağıtım paketi:** Uygulama bileşenleri derlenmiş ve paketlenmiş biçimde hazırlanarak kurulum klasöründe açık kaynak kod dosyalarının yer alması engellendi.
+- **Temiz başlangıç ve kullanıcıya özel yerel veri alanı:** İlk açılışta her bilgisayar için temiz ve boş bir yerel veritabanı otomatik oluşturularak kullanıcıların kendi Excel dosyalarıyla doğrudan çalışması sağlandı.
+- **Masaüstü kurulum ve güvenlik iyileştirmeleri:** Başlat menüsü ve masaüstü kısayolları, geliştirici araçlarının kapatılması ve kararlı yerel servis yönetimi eklendi.
+
 ## v1.0.0 — İlk Sürüm
 
 Belediye Filo Yakıt Analizi ve Karar Destek Sistemi'nin ilk sürümü yayımlandı.

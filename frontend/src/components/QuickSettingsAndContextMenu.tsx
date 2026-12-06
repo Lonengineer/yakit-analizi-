@@ -125,7 +125,7 @@ interface LiquidContextMenuProps {
   coords: ContextMenuCoords | null;
   onClose: () => void;
   onOpenSearch: () => void;
-  onOpenTestStudio: () => void;
+  onOpenTestStudio?: () => void;
   onReplaySplash?: () => void;
 }
 
@@ -230,18 +230,20 @@ export function LiquidContextMenu({
         </button>
       )}
 
-      <button
-        type="button"
-        role="menuitem"
-        onClick={() => {
-          onOpenTestStudio();
-          onClose();
-        }}
-        className="w-full px-3 py-2 rounded-md flex items-center gap-2 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] font-medium transition"
-      >
-        <FlaskConical className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-        Test ve Tutarlılık Stüdyosu
-      </button>
+      {onOpenTestStudio && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onOpenTestStudio();
+            onClose();
+          }}
+          className="w-full px-3 py-2 rounded-md flex items-center gap-2 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] font-medium transition"
+        >
+          <FlaskConical className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+          Test ve Tutarlılık Stüdyosu
+        </button>
+      )}
     </div>
   );
 }

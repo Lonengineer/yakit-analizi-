@@ -43,10 +43,19 @@ let studioPort = null;
 let isQuitting = false;
 
 function resolvePaths() {
-  const cfgPath = path.join(__dirname, "workspace-paths.json");
+  const bundledBackendExe = path.join(
+    process.resourcesPath || "",
+    "backend",
+    "fuel-backend.exe",
+  );
+  const isStandalone = fs.existsSync(bundledBackendExe);
+
   let saved = null;
-  if (fs.existsSync(cfgPath)) {
-    saved = JSON.parse(fs.readFileSync(cfgPath, "utf-8"));
+  if (!isStandalone) {
+    const cfgPath = path.join(__dirname, "workspace-paths.json");
+    if (fs.existsSync(cfgPath)) {
+      saved = JSON.parse(fs.readFileSync(cfgPath, "utf-8"));
+    }
   }
 
   const packagedFrontend = path.join(
@@ -61,14 +70,24 @@ function resolvePaths() {
   const frontendIndex = fs.existsSync(packagedFrontend)
     ? packagedFrontend
     : devFrontend;
-  const backendDir =
-    saved?.backendDir || path.resolve(__dirname, "..", "backend");
-  const pythonExe =
-    saved?.pythonExe || path.join(backendDir, ".venv", "Scripts", "python.exe");
-  const testStudioDir =
-    saved?.testStudioDir || path.resolve(__dirname, "..", "test-studio");
+  const backendDir = isStandalone
+    ? path.dirname(bundledBackendExe)
+    : saved?.backendDir || path.resolve(__dirname, "..", "backend");
+  const pythonExe = isStandalone
+    ? bundledBackendExe
+    : saved?.pythonExe || path.join(backendDir, ".venv", "Scripts", "python.exe");
+  const testStudioDir = isStandalone
+    ? ""
+    : saved?.testStudioDir || path.resolve(__dirname, "..", "test-studio");
 
-  return { frontendIndex, backendDir, pythonExe, testStudioDir };
+  return {
+    isStandalone,
+    bundledBackendExe,
+    frontendIndex,
+    backendDir,
+    pythonExe,
+    testStudioDir,
+  };
 }
 
 function getFreeLocalPort() {
@@ -110,6 +129,26 @@ function waitForHttpReady(url, timeoutMs = 25000) {
   });
 }
 
+function fetchJsonLocal(url, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.get(url, { headers }, (res) => {
+      let raw = "";
+      res.setEncoding("utf-8");
+      res.on("data", (chunk) => {
+        raw += chunk;
+      });
+      res.on("end", () => {
+        try {
+          resolve({ status: res.statusCode || 0, data: JSON.parse(raw || "{}") });
+        } catch (err) {
+          reject(err);
+        }
+      });
+    });
+    req.on("error", reject);
+  });
+}
+
 function killProcessTree(proc) {
   if (!proc || !proc.pid) return;
   try {
@@ -130,6 +169,38 @@ async function startBackendSidecar(paths) {
   backendPort = await getFreeLocalPort();
   process.env.FUEL_BACKEND_PORT = String(backendPort);
   process.env.FUEL_DESKTOP_TOKEN = SESSION_TOKEN;
+  process.env.FUEL_DESKTOP_STANDALONE = paths.isStandalone ? "1" : "0";
+
+  if (paths.isStandalone) {
+    const dataDir = path.join(app.getPath("userData"), "data");
+    fs.mkdirSync(dataDir, { recursive: true });
+    const dbFile = path.join(dataDir, "fuel_analytics.db").replace(/\\/g, "/");
+    const env = {
+      ...process.env,
+      FUEL_DESKTOP_TOKEN: SESSION_TOKEN,
+      FUEL_ENVIRONMENT: "production",
+      FUEL_DATABASE_URL:
+        process.env.FUEL_DATABASE_URL || `sqlite+aiosqlite:///${dbFile}`,
+      PYTHONUTF8: "1",
+    };
+
+    backendProc = spawn(
+      paths.bundledBackendExe,
+      ["--host", "127.0.0.1", "--port", String(backendPort)],
+      {
+        cwd: dataDir,
+        env,
+        windowsHide: true,
+        stdio: "ignore",
+      },
+    );
+
+    await waitForHttpReady(
+      `http://127.0.0.1:${backendPort}/api/v1/health`,
+      45000,
+    );
+    return;
+  }
 
   const env = {
     ...process.env,
@@ -211,14 +282,34 @@ function configureZeroTrustHeaders() {
   );
 }
 
+function hardenWindowForStandalone(win, isStandalone) {
+  if (!isStandalone || !win || win.isDestroyed()) return;
+  win.webContents.on("before-input-event", (event, input) => {
+    if (input.type !== "keyDown") return;
+    const key = String(input.key || "").toUpperCase();
+    const hasMod = input.control || input.meta;
+    const isDevToolsShortcut =
+      key === "F12" ||
+      (hasMod && input.shift && (key === "I" || key === "J" || key === "C")) ||
+      (hasMod && !input.shift && key === "U");
+    if (isDevToolsShortcut) {
+      event.preventDefault();
+    }
+  });
+}
+
 async function openTestStudioWindow() {
+  const paths = resolvePaths();
+  if (paths.isStandalone) {
+    return { opened: false, url: "" };
+  }
+
   if (studioWindow && !studioWindow.isDestroyed()) {
     if (studioWindow.isMinimized()) studioWindow.restore();
     studioWindow.focus();
     return { opened: true, url: `http://127.0.0.1:${studioPort}/` };
   }
 
-  const paths = resolvePaths();
   const url = await ensureTestStudioSidecar(paths);
 
   studioWindow = new BrowserWindow({
@@ -244,7 +335,7 @@ async function openTestStudioWindow() {
   return { opened: true, url };
 }
 
-function buildApplicationMenu() {
+function buildApplicationMenu(isStandalone) {
   const template = [
     {
       label: "Uygulama",
@@ -262,18 +353,22 @@ function buildApplicationMenu() {
         },
       ],
     },
-    {
-      label: "Doğrulama & Test Stüdyosu",
-      submenu: [
-        {
-          label: "Test & Tutarlılık Stüdyosu Penceresini Aç",
-          accelerator: "CmdOrCtrl+Shift+T",
-          click: () => {
-            void openTestStudioWindow();
+    ...(isStandalone
+      ? []
+      : [
+          {
+            label: "Doğrulama & Test Stüdyosu",
+            submenu: [
+              {
+                label: "Test & Tutarlılık Stüdyosu Penceresini Aç",
+                accelerator: "CmdOrCtrl+Shift+T",
+                click: () => {
+                  void openTestStudioWindow();
+                },
+              },
+            ],
           },
-        },
-      ],
-    },
+        ]),
     {
       label: "Görünüm",
       submenu: [
@@ -301,7 +396,7 @@ function revealMainAndCloseSplash() {
   }
 }
 
-function createSplashWindow() {
+function createSplashWindow(isStandalone = false) {
   splashClosed = false;
   splashWindow = new BrowserWindow({
     width: 1120,
@@ -314,8 +409,10 @@ function createSplashWindow() {
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
+      devTools: !isStandalone,
     },
   });
+  hardenWindowForStandalone(splashWindow, isStandalone);
   splashWindow.on("closed", () => {
     splashWindow = null;
     splashClosed = true;
@@ -340,8 +437,10 @@ async function createMainWindow(paths) {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
+      devTools: !paths.isStandalone,
     },
   });
+  hardenWindowForStandalone(mainWindow, paths.isStandalone);
 
   mainWindow.once("ready-to-show", () => {
     mainReadyToShow = true;
@@ -382,7 +481,16 @@ ipcMain.handle("desktop:open-test-studio", async () => {
 
 app.whenReady().then(async () => {
   const paths = resolvePaths();
-  if (!fs.existsSync(paths.pythonExe)) {
+  if (paths.isStandalone) {
+    if (!fs.existsSync(paths.bundledBackendExe)) {
+      dialog.showErrorBox(
+        "Analitik Motor Bulunamadı",
+        `Beklenen arka uç yürütülebilir dosyası bulunamadı:\n${paths.bundledBackendExe}`,
+      );
+      app.quit();
+      return;
+    }
+  } else if (!fs.existsSync(paths.pythonExe)) {
     dialog.showErrorBox(
       "Python Motoru Bulunamadı",
       `Beklenen Python ortamı bulunamadı:\n${paths.pythonExe}`,
@@ -392,7 +500,7 @@ app.whenReady().then(async () => {
   }
 
   configureZeroTrustHeaders();
-  buildApplicationMenu();
+  buildApplicationMenu(paths.isStandalone);
 
   if (isSmokeTest) {
     const smokeLogPath = process.env.FUEL_DESKTOP_SMOKE_LOG;
@@ -403,15 +511,32 @@ app.whenReady().then(async () => {
     };
     try {
       smokeLog("smoke_start");
-      createSplashWindow();
+      smokeLog(`mode=${paths.isStandalone ? "standalone" : "dev"}`);
+      createSplashWindow(paths.isStandalone);
       smokeLog("splash_created");
       await startBackendSidecar(paths);
       smokeLog(`backend_ready port=${backendPort}`);
+      const overviewRes = await fetchJsonLocal(
+        `http://127.0.0.1:${backendPort}/api/v1/overview`,
+        { "X-Desktop-Token": SESSION_TOKEN },
+      );
+      if (overviewRes.status !== 200) {
+        throw new Error(`Overview HTTP ${overviewRes.status}`);
+      }
+      const totalVehicles = Number(overviewRes.data?.total_vehicles ?? -1);
+      smokeLog(`overview_ok total_vehicles=${totalVehicles}`);
+      if (paths.isStandalone && totalVehicles !== 0) {
+        throw new Error(
+          `Bağımsız kurulum temiz boş veritabanı ile başlamalı (total_vehicles=${totalVehicles}).`,
+        );
+      }
       await createMainWindow(paths);
       isBootstrapping = false;
       smokeLog("main_created");
-      await ensureTestStudioSidecar(paths);
-      smokeLog(`studio_ready port=${studioPort}`);
+      if (!paths.isStandalone) {
+        await ensureTestStudioSidecar(paths);
+        smokeLog(`studio_ready port=${studioPort}`);
+      }
       revealMainAndCloseSplash();
       await new Promise((r) => setTimeout(r, 250));
       const vis = Boolean(
@@ -438,7 +563,7 @@ app.whenReady().then(async () => {
     return;
   }
 
-  createSplashWindow();
+  createSplashWindow(paths.isStandalone);
 
   try {
     await startBackendSidecar(paths);
