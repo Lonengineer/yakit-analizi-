@@ -149,6 +149,41 @@ function fetchJsonLocal(url, headers = {}) {
   });
 }
 
+function checkpointBackendBeforeExit(timeoutMs = 1200) {
+  if (!backendProc || !backendPort) return Promise.resolve();
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    const req = http.request(
+      `http://127.0.0.1:${backendPort}/api/v1/system/checkpoint`,
+      {
+        method: "POST",
+        headers: {
+          "X-Desktop-Token": SESSION_TOKEN,
+          "Content-Length": "0",
+        },
+      },
+      (res) => {
+        res.resume();
+        res.on("end", () => {
+          clearTimeout(timer);
+          finish();
+        });
+      },
+    );
+    req.on("error", () => {
+      clearTimeout(timer);
+      finish();
+    });
+    req.end();
+  });
+}
+
 function killProcessTree(proc) {
   if (!proc || !proc.pid) return;
   try {
@@ -587,16 +622,21 @@ app.whenReady().then(async () => {
   }
 });
 
-app.on("before-quit", () => {
+app.on("before-quit", (event) => {
   if (isQuitting) return;
+  event.preventDefault();
   isQuitting = true;
-  killProcessTree(studioProc);
-  killProcessTree(backendProc);
+  Promise.race([
+    checkpointBackendBeforeExit(1200),
+    new Promise((resolve) => setTimeout(resolve, 1300)),
+  ]).finally(() => {
+    killProcessTree(studioProc);
+    killProcessTree(backendProc);
+    app.exit(0);
+  });
 });
 
 app.on("window-all-closed", () => {
   if (isBootstrapping) return;
-  killProcessTree(studioProc);
-  killProcessTree(backendProc);
   app.quit();
 });

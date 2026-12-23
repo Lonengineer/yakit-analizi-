@@ -110,6 +110,12 @@ class SmartImportReportSchema(BaseModel):
     sheets_detected: list[SheetDetectionSchema] = Field(default_factory=list)
     column_mappings: list[ColumnMappingSchema] = Field(default_factory=list)
     new_extra_columns: list[str] = Field(default_factory=list)
+    inactive_empty_count: int = 0
+    missing_odometer_preserved_count: int = 0
+    rejected_quarantine_count: int = 0
+    isolated_warning_count: int = 0
+    row_accounting_balanced: bool = True
+    quarantine_breakdown: dict[str, int] = Field(default_factory=dict)
 
 
 class AnalysisSummarySchema(BaseModel):
@@ -491,4 +497,27 @@ class ExecutiveIntelligenceResponse(BaseModel):
     tank_envelope_findings: list[TankEnvelopeFindingSchema]
     seasonal_waves: list[SeasonalWavePointSchema]
     action_attributions: list[VehicleActionAttributionSchema]
+
+
+class IngestionBatchHistorySchema(BaseModel):
+    id: int
+    file_name: str
+    source_type: str
+    status: str
+    total_rows: int
+    valid_rows: int
+    quarantined_rows: int
+    duplicate_rows_skipped: int
+    duration_ms: float
+    ingested_at: datetime
+
+
+class StorageInfoSchema(BaseModel):
+    storage_mode: str
+    db_file_name: str
+    db_size_kb: float
+    wal_enabled: bool
+    total_batches: int
+    total_vehicles: int
+    persistent_location_tr: str
 

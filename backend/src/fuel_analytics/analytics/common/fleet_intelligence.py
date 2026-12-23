@@ -561,21 +561,21 @@ def classify_vehicle_action_attribution(
             vehicle_net_excess_pct=net_excess,
         )
 
-    # 3) Hat / Vardiya / Mevsimsel İşletme Koşulu
+    # 3) Dolum Saati / Vardiya Kontrolü
     return VehicleActionAttribution(
         vehicle_id=vehicle_id,
         plate_number=plate_number,
         fuel_type=fuel_type,
         garage_name=garage_name,
         attribution_category="OPERATIONAL_ROUTE_SHIFT",
-        attribution_label_tr="Hat, Klima veya Gece Vardiyası Kontrolü",
+        attribution_label_tr="Dolum Saati & Vardiya Kontrolü",
         confidence_note_tr=(
-            "Tekil/sınırlı sapma; ağır hat eğimi, klima yükü veya planlı gece ikmali kaynaklı olabilir."
+            "Tekil veya gece saatinde gerçekleşen sapma; vardiya ve dolum kaydıyla doğrulanmalıdır."
         ),
         primary_evidence_tr=(
-            "Gece 00:00–05:00 dolumu veya tekil hat/trafik kaynaklı geçici tüketim artışı gözlendi."
+            "Gece 00:00–05:00 dolumu veya tekil tüketim/dolum artışı gözlendi."
         ),
-        recommended_unit_tr="Hat Planlama & Vardiya Kontrolü",
+        recommended_unit_tr="Vardiya Amirliği & İstasyon Kontrolü",
         estimated_excess_fuel=round(estimated_excess_fuel, 1),
         fuel_unit=unit,
         fleet_wave_pct=fleet_wave_pct,

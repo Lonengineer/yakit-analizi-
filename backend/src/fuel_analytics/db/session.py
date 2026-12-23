@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from typing import Any
 
-from sqlalchemy import event
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -81,6 +81,27 @@ async def init_db(engine: AsyncEngine | None = None) -> None:
     target_engine = engine or get_engine()
     async with target_engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+
+
+async def checkpoint_sqlite_wal(
+    engine: AsyncEngine | None = None,
+    mode: str = "TRUNCATE",
+) -> bool:
+    """SQLite WAL günlüğünü ana veritabanı dosyasına güvenli biçimde işler."""
+    target_engine = engine or get_engine()
+    if target_engine.dialect.name != "sqlite":
+        return False
+    db_name = target_engine.url.database or ""
+    if not db_name or db_name == ":memory:":
+        return False
+
+    safe_mode = mode if mode in {"PASSIVE", "FULL", "RESTART", "TRUNCATE"} else "PASSIVE"
+    try:
+        async with target_engine.connect() as conn:
+            await conn.execute(text(f"PRAGMA wal_checkpoint({safe_mode});"))
+        return True
+    except Exception:
+        return False
 
 
 async def get_db_session() -> AsyncIterator[AsyncSession]:

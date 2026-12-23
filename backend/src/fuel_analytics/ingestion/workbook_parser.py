@@ -102,12 +102,14 @@ def _classify_sheet(sheet_name: str, insights: list[ColumnMappingInsight]) -> tu
     if {"ocak", "subat", "mart"} <= slug_set:
         return "MONTHLY_TOTALS", None
 
-    # 3. CNG Günlük Kayıtları (plaka + tarih + m³ + km)
-    if "volume_m3" in canon_set and "refuel_date" in canon_set and "odometer_km" in canon_set:
+    # 3. CNG Günlük Kayıtları (plaka + tarih + m³; sayaç km sonradan eksik gelse de kabul edilir)
+    if "volume_m3" in canon_set and "refuel_date" in canon_set:
         return "CNG_TRANSACTIONS", "CNG"
 
-    # 4. Motorin Pompa Alımları (plaka + tarih_saat + litre)
-    if "volume_liters" in canon_set and "refuel_timestamp" in canon_set:
+    # 4. Motorin Pompa Alımları (plaka + tarih_saat veya tarih + litre)
+    if "volume_liters" in canon_set and (
+        "refuel_timestamp" in canon_set or "refuel_date" in canon_set
+    ):
         return "DIESEL_TRANSACTIONS", "MOTORIN"
 
     # 5. Araç / Filo Özeti (İlk 20 Otobüs, Motorin İlk 50, CNG İlk 50, OTOBÜS 2. VERİLER)
@@ -130,17 +132,19 @@ def parse_workbook_bundles(file_name: str, content: bytes) -> list[ParsedSheetBu
 
     try:
         if lower_name.endswith(".xlsx") or lower_name.endswith(".xls"):
-            xl = pd.ExcelFile(io.BytesIO(content), engine="openpyxl")
-            for sh_name in xl.sheet_names:
-                raw_df = xl.parse(sh_name)
+            sheets_dict = pd.read_excel(
+                io.BytesIO(content), sheet_name=None, engine="openpyxl", dtype=str
+            )
+            for sh_name, raw_df in sheets_dict.items():
+                sh_str = str(sh_name)
                 clean_df, hdr_idx, period_banner = _reheader_if_shifted(raw_df)
                 headers = [str(c) for c in clean_df.columns]
                 insights = inspect_headers(headers)
-                kind, fuel_hint = _classify_sheet(sh_name, insights)
+                kind, fuel_hint = _classify_sheet(sh_str, insights)
                 records: list[dict[str, Any]] = clean_df.to_dict(orient="records")  # type: ignore[assignment]
                 bundles.append(
                     ParsedSheetBundle(
-                        sheet_name=sh_name,
+                        sheet_name=sh_str,
                         detected_kind=kind,
                         detected_label_tr=KIND_LABELS_TR.get(kind, kind),
                         header_row_index=hdr_idx,
@@ -163,8 +167,8 @@ def parse_workbook_bundles(file_name: str, content: bytes) -> list[ParsedSheetBu
             if text_decoded is None:
                 raise IngestionFileError("Dosya karakter kodlaması çözümlenemedi.", code="ENCODING_ERROR")
             first_line = text_decoded.splitlines()[0] if text_decoded.splitlines() else ""
-            sep = ";" if first_line.count(";") > first_line.count(",") else ","
-            raw_df = pd.read_csv(io.StringIO(text_decoded), sep=sep)
+            sep = max((";", ",", "\t"), key=first_line.count)
+            raw_df = pd.read_csv(io.StringIO(text_decoded), sep=sep, dtype=str)
             clean_df, hdr_idx, period_banner = _reheader_if_shifted(raw_df)
             headers = [str(c) for c in clean_df.columns]
             insights = inspect_headers(headers)

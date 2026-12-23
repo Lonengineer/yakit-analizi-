@@ -11,13 +11,14 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  Database,
   ExternalLink,
   FileBarChart2,
   Flame,
   Gauge,
   Info,
+  Printer,
   RotateCcw,
-  Scale,
   X,
 } from 'lucide-react';
 import { apiClient } from '../api/client';
@@ -26,8 +27,8 @@ import { AnnotatedCngChart, AnnotatedDieselChart } from '../components/Annotated
 import { AnimatedNumber, ChartSkeleton } from '../components/MotionPrimitives';
 import { ShapInspectorCard } from '../components/ShapInspectorCard';
 import { TimeRangeCapsule } from '../components/TimeRangeCapsule';
+import { printFleetOverviewSheet } from '../lib/exportUtils';
 import {
-  buildEnvironmentalContextTR,
   buildPlainAnomalyDiagnosticTR,
   formatCurrencyTR,
   formatDateTR,
@@ -64,8 +65,9 @@ export interface OverviewDashboardProps {
   onInspectPriorityRecords?: (preferredFuel?: FuelType) => void;
   onNavigateAnomaly: (fuelType: FuelType, vehicleId?: number) => void;
   onOpenVehicleDossier?: (vehicleId: number) => void;
-  onNavigateFleet: () => void;
-  onNavigateForensics: () => void;
+  onNavigateFleet: (fuel?: 'ALL' | FuelType) => void;
+  onNavigateForensics?: () => void;
+  onNavigateDataCenter?: () => void;
   onNavigateExecutiveReport?: () => void;
 }
 
@@ -172,6 +174,7 @@ export function OverviewDashboard({
   onOpenVehicleDossier,
   onNavigateFleet,
   onNavigateForensics,
+  onNavigateDataCenter,
   onNavigateExecutiveReport,
 }: OverviewDashboardProps): React.ReactElement {
   const { timeWindow, activeRangeLabelTR } = useTimeFilter();
@@ -435,7 +438,7 @@ export function OverviewDashboard({
           <button
             type="button"
             data-testid="overview-all-buses-btn"
-            onClick={onNavigateFleet}
+            onClick={() => onNavigateFleet()}
             className="btn-secondary"
           >
             <Bus className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
@@ -444,6 +447,26 @@ export function OverviewDashboard({
               {hasOverview ? ` (${formatIntegerTR(overview.total_vehicles)})` : ''}
             </span>
           </button>
+
+          {hasOverview && overview.total_vehicles > 0 && (
+            <button
+              type="button"
+              data-testid="overview-print-pdf-btn"
+              onClick={() =>
+                printFleetOverviewSheet(
+                  overview,
+                  activeRangeLabelTR,
+                  cngPrice,
+                  dieselPrice,
+                  prioritizedRecords
+                )
+              }
+              className="btn-secondary"
+            >
+              <Printer className="w-3.5 h-3.5 text-[var(--accent-ink)]" />
+              <span>Özet Rapor (PDF)</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -456,6 +479,30 @@ export function OverviewDashboard({
           </button>
         </div>
       </header>
+
+      {/* İlk Kullanım Karşılama Kartı (Veritabanı boşken) */}
+      {hasOverview && overview.total_vehicles === 0 && !isLoading && !isError && (
+        <section
+          data-testid="overview-empty-onboarding"
+          className="surface-card p-6 border border-[var(--accent-border)] flex flex-wrap items-center justify-between gap-4"
+        >
+          <div className="space-y-1 max-w-xl">
+            <h2 className="text-sm font-bold text-[var(--text-primary)]">
+              İlk Analize Başlamak İçin Excel veya CSV Verisi Yükleyin
+            </h2>
+            <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+              CNG ve Motorin dolum kayıtlarınızı yüklediğinizde tüm otobüsler otomatik eşleştirilir
+              ve verileriniz cihazınızda güvenle saklanır; uygulamayı kapattığınızda sıfırlanmaz.
+            </p>
+          </div>
+          {onNavigateDataCenter && (
+            <button type="button" onClick={onNavigateDataCenter} className="btn-primary shrink-0">
+              <span>Veri Merkezi ve Denetim&apos;e Git</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </section>
+      )}
 
       {/* 2. Masaüstünde Tek Alçak Satırda 4 KPI Kartı */}
       <section
@@ -1039,14 +1086,14 @@ export function OverviewDashboard({
               onClick={handlePrimaryPriorityAction}
               className="text-xs font-semibold text-[var(--accent-ink)] hover:underline inline-flex items-center gap-1"
             >
-              <span>Tümünü çalışma alanında aç</span>
+              <span>Öncelikli otobüsleri aç</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
       </section>
 
-      {/* 4. Kısa Bilgi Satırı + Açılabilir Kapsam ve Doğal Faktör Ayrıntısı */}
+      {/* 4. Kısa Bilgi Satırı + Açılabilir Veri ve Yöntem Ayrıntısı */}
       <section className="surface-card px-4 py-3 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 text-xs text-[var(--text-secondary)] min-w-0">
@@ -1055,8 +1102,8 @@ export function OverviewDashboard({
               <strong className="text-[var(--text-primary)]">
                 Saha incelemesi önerilen kayıtlar
               </strong>{' '}
-              kesin arıza veya usulsüzlük hükmü taşımaz; hat eğimi, klima yükü ve vardiya
-              kayıtlarıyla birlikte değerlendirilmelidir.
+              istatistiksel sapma sinyalleridir; saha kontrolü ve vardiya puantajıyla birlikte
+              değerlendirilmelidir.
             </span>
           </div>
 
@@ -1067,7 +1114,7 @@ export function OverviewDashboard({
             onClick={() => setDiagnosticsOpen((prev) => !prev)}
             className="btn-secondary shrink-0"
           >
-            <span>{diagnosticsOpen ? 'Ayrıntıyı gizle' : 'Kapsam ve doğal faktörler'}</span>
+            <span>{diagnosticsOpen ? 'Ayrıntıyı gizle' : 'Analiz kapsamı'}</span>
             {diagnosticsOpen ? (
               <ChevronUp className="w-3.5 h-3.5" />
             ) : (
@@ -1093,30 +1140,30 @@ export function OverviewDashboard({
             </div>
             <div className="surface-subtle p-3 space-y-1">
               <div className="font-semibold text-[var(--text-primary)]">
-                Veri Kapsamı ve Doğal İşletme Faktörleri
+                Veri Kaynağı ve Kapsam Notu
               </div>
               <p className="leading-relaxed">
-                Pompa kayıtlarında dış sıcaklık, klima/kalorifer yükü, hat eğimi, yolcu doluluğu,
-                CNG dolum basıncı (bar) ve motorin kilometre sayacı yer almaz. Bu nedenle bulgular
-                saha kontrol önceliği olarak kullanılmalıdır.
+                Analizler yalnızca pompa dolum fişleri (hacim, tarih-saat, istasyon) ve CNG
+                kilometre sayacı verilerine dayanır. Fiziksel olarak imkansız sayaç farkları
+                otomatik izole edilir.
               </p>
             </div>
           </div>
         )}
       </section>
 
-      {/* 5. İlgili Analiz Ekranlarına Kalıcı Erişim ve Kısa Yöntem Kartları */}
+      {/* 5. Otobüs Grupları ve Veri Merkezine Hızlı Erişim */}
       <section
-        aria-label="Analiz modülleri ve yöntem özetleri"
+        aria-label="Filo modülleri ve veri merkezi"
         className="grid grid-cols-1 md:grid-cols-3 gap-4"
       >
-        {/* CNG Analiz Kartı */}
+        {/* CNG Filosu Kartı */}
         <div className="surface-card p-4 flex flex-col justify-between space-y-3">
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--text-primary)]">
                 <Gauge className="w-4 h-4 text-[var(--series-cng)]" />
-                CNG Tüketim Analizi
+                CNG Filosu
               </span>
               <span className="badge-cng px-2 py-0.5 rounded text-[11px] font-mono font-semibold tabular-nums">
                 {formatNumberTR(overview?.estimated_excess_cng_m3 ?? 0, 1)} m³
@@ -1149,22 +1196,22 @@ export function OverviewDashboard({
           <div className="pt-2.5 border-t border-[var(--border-subtle)] flex items-center justify-end">
             <button
               type="button"
-              onClick={() => onNavigateAnomaly('CNG')}
+              onClick={() => onNavigateFleet('CNG')}
               className="btn-secondary text-xs"
             >
-              <span>CNG analizini aç</span>
+              <span>CNG otobüslerini aç</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
 
-        {/* Motorin Analiz Kartı */}
+        {/* Motorin Filosu Kartı */}
         <div className="surface-card p-4 flex flex-col justify-between space-y-3">
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--text-primary)]">
                 <Flame className="w-4 h-4 text-[var(--series-diesel)]" />
-                Motorin Dolum Analizi
+                Motorin Filosu
               </span>
               <span className="badge-diesel px-2 py-0.5 rounded text-[11px] font-mono font-semibold tabular-nums">
                 {formatNumberTR(overview?.estimated_excess_diesel_liters ?? 0, 1)} L
@@ -1197,46 +1244,40 @@ export function OverviewDashboard({
           <div className="pt-2.5 border-t border-[var(--border-subtle)] flex items-center justify-end">
             <button
               type="button"
-              onClick={() => onNavigateAnomaly('DIESEL')}
+              onClick={() => onNavigateFleet('DIESEL')}
               className="btn-secondary text-xs"
             >
-              <span>Motorin analizini aç</span>
+              <span>Motorin otobüslerini aç</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
 
-        {/* İstasyon Analizi, Benford ve Isı Haritası Kartı */}
+        {/* Veri Merkezi ve Denetim Kartı */}
         <div className="surface-card p-4 flex flex-col justify-between space-y-3">
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--text-primary)]">
-                <Scale className="w-4 h-4 text-[var(--accent-ink)]" />
-                İstasyon ve Isı Haritası
+                <Database className="w-4 h-4 text-[var(--accent-ink)]" />
+                Veri Merkezi ve Denetim
               </span>
-              {(overview?.benford_suspect_count ?? 0) > 0 ? (
-                <span className="badge-critical px-2 py-0.5 rounded text-[11px] font-semibold tabular-nums">
-                  {formatIntegerTR(overview?.benford_suspect_count)} dağılım uyarısı
-                </span>
-              ) : (
-                <span className="badge-normal px-2 py-0.5 rounded text-[11px] font-semibold">
-                  24 saat matrisi
-                </span>
-              )}
+              <span className="badge-normal px-2 py-0.5 rounded text-[11px] font-semibold">
+                %100 Muhasebe
+              </span>
             </div>
             <p className="text-xs text-[var(--text-secondary)]">
-              İstasyon-saat yoğunluk ısı haritası ve pompa rakam dağılım (Benford) kontrolü.
+              Excel/CSV veri aktarımı, otomatik kolon eşleştirme ve karantina satır denetimi.
             </p>
           </div>
 
           <div className="pt-2.5 border-t border-[var(--border-subtle)] flex items-center justify-end">
             <button
               type="button"
-              data-testid="overview-open-forensics-btn"
-              onClick={onNavigateForensics}
+              data-testid="overview-open-datacenter-btn"
+              onClick={() => (onNavigateDataCenter ?? onNavigateForensics)?.()}
               className="btn-secondary text-xs"
             >
-              <span>İstasyon ve ısı haritasını aç</span>
+              <span>Veri merkezini aç</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
@@ -1267,10 +1308,6 @@ export function OverviewDashboard({
             {activeRecord &&
               (() => {
                 const quick = extractAnomalyQuickSummary(activeRecord);
-                const envInfo = buildEnvironmentalContextTR(
-                  activeRecord.engine_type,
-                  activeRecord.triggered_rules
-                );
                 const unitLabel = activeRecord.engine_type === 'CNG' ? 'm³' : 'L';
 
                 return (
@@ -1349,13 +1386,10 @@ export function OverviewDashboard({
                       data-testid="dialog-signal-reason"
                     >
                       <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                        Sinyal Nedeni ve Doğal Faktör Notu
+                        Tespit Gerekçesi
                       </div>
                       <p className="text-[var(--text-primary)] font-medium leading-relaxed">
                         {quick.reasonText}
-                      </p>
-                      <p className="text-[var(--text-secondary)] leading-relaxed">
-                        {envInfo.shortNaturalHint}
                       </p>
                     </div>
 
@@ -1373,7 +1407,7 @@ export function OverviewDashboard({
                           className="btn-primary"
                         >
                           <Bus className="w-3.5 h-3.5" />
-                          <span>Aracın 360° karnesini aç</span>
+                          <span>Aracın analiz kartını aç</span>
                         </button>
                       )}
                       <button
@@ -1388,7 +1422,7 @@ export function OverviewDashboard({
                         className="btn-secondary"
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
-                        <span>Anomali çalışma alanında aç</span>
+                        <span>Otobüs analizine git</span>
                       </button>
                     </div>
 

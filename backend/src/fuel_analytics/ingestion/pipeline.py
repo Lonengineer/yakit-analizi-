@@ -502,7 +502,7 @@ class IngestionPipelineService:
                 "refuel_time_str": p.schema.refuel_time_str,
                 "garage_name": p.schema.garage_name,
                 "volume_m3": p.schema.volume_m3,
-                "odometer_km": p.schema.odometer_km,
+                "odometer_km": p.schema.odometer_km if p.schema.odometer_km is not None else 0.0,
                 "prev_valid_odometer_km": p.prev_valid_odometer_km,
                 "delta_km": p.delta_km,
                 "consumption_m3_per_100km": p.consumption_m3_per_100km,

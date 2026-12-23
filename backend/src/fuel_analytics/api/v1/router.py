@@ -4,7 +4,8 @@ import io
 import math
 import sys
 import time
-from datetime import UTC, date, timedelta
+from datetime import UTC, date, datetime, timedelta
+from datetime import time as dt_time
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -41,6 +42,7 @@ from fuel_analytics.api.schemas import (
     ExecutiveIntelligenceResponse,
     FleetCommandCenterResponse,
     FleetCommandVehicleSchema,
+    IngestionBatchHistorySchema,
     IngestionResponseSchema,
     MonthlyFuelPointSchema,
     OverviewKpiResponse,
@@ -58,6 +60,7 @@ from fuel_analytics.api.schemas import (
     SmartImportReportSchema,
     SpcPointSchema,
     StationHourCellSchema,
+    StorageInfoSchema,
     TankEnvelopeFindingSchema,
     Vehicle360DossierResponse,
     VehicleActionAttributionSchema,
@@ -84,7 +87,7 @@ from fuel_analytics.db.models import (
     VehicleReconciliationLog,
     VehicleRouteSummary,
 )
-from fuel_analytics.db.session import get_db_session
+from fuel_analytics.db.session import checkpoint_sqlite_wal, get_db_session
 from fuel_analytics.domain.enums import (
     AnomalySeverity,
     FuelType,
@@ -137,6 +140,22 @@ def _is_anomaly_in_window(
     return True
 
 
+def _diesel_ts_bounds(
+    start_date: date | None,
+    end_date: date | None,
+) -> tuple[datetime | None, datetime | None]:
+    """İndeksli B-tree taraması için tarih aralığını UTC [başlangıç, hariç bitiş) aralığına çevirir."""
+    start_dt = (
+        datetime.combine(start_date, dt_time.min, tzinfo=UTC) if start_date is not None else None
+    )
+    end_dt_excl = (
+        datetime.combine(end_date + timedelta(days=1), dt_time.min, tzinfo=UTC)
+        if end_date is not None
+        else None
+    )
+    return start_dt, end_dt_excl
+
+
 async def _get_global_date_bounds(session: AsyncSession) -> tuple[date | None, date | None]:
     c_row = (
         await session.execute(
@@ -146,8 +165,8 @@ async def _get_global_date_bounds(session: AsyncSession) -> tuple[date | None, d
     d_row = (
         await session.execute(
             select(
-                func.min(func.date(DieselTransaction.refuel_timestamp)),
-                func.max(func.date(DieselTransaction.refuel_timestamp)),
+                func.min(DieselTransaction.refuel_timestamp),
+                func.max(DieselTransaction.refuel_timestamp),
             )
         )
     ).one()
@@ -155,10 +174,20 @@ async def _get_global_date_bounds(session: AsyncSession) -> tuple[date | None, d
     maxs: list[date] = []
     for raw_min in (c_row[0], d_row[0]):
         if raw_min is not None:
-            mins.append(raw_min if isinstance(raw_min, date) else date.fromisoformat(str(raw_min)[:10]))
+            if isinstance(raw_min, datetime):
+                mins.append(raw_min.date())
+            elif isinstance(raw_min, date):
+                mins.append(raw_min)
+            else:
+                mins.append(date.fromisoformat(str(raw_min)[:10]))
     for raw_max in (c_row[1], d_row[1]):
         if raw_max is not None:
-            maxs.append(raw_max if isinstance(raw_max, date) else date.fromisoformat(str(raw_max)[:10]))
+            if isinstance(raw_max, datetime):
+                maxs.append(raw_max.date())
+            elif isinstance(raw_max, date):
+                maxs.append(raw_max)
+            else:
+                maxs.append(date.fromisoformat(str(raw_max)[:10]))
     return (min(mins) if mins else None, max(maxs) if maxs else None)
 
 
@@ -288,24 +317,70 @@ def _build_vehicle_inspection_verdict(
     recent_rules = {r for a in recent_anoms for r in a.triggered_rules_json}
 
     eff_tx = max(tx_count, len(v_anoms), 1)
-    chronic_min_cnt = max(3, math.ceil(0.045 * eff_tx))
-    is_chronic_in_window = len(v_anoms) >= chronic_min_cnt and multi_consensus_tx_cnt >= 2
-    is_active_recent = (
-        len(recent_anoms) >= 2
-        or (recent_has_crit and recent_max_cons >= 3)
-        or (recent_has_crit and "POISSON_RAPID_REFUEL" in recent_rules)
-    )
+    if eff_tx >= 30:
+        chronic_min_cnt = max(4, math.ceil(0.06 * eff_tx))
+        min_multi_cnt = max(3, math.ceil(0.03 * eff_tx))
+        is_chronic_in_window = (
+            len(v_anoms) >= chronic_min_cnt and multi_consensus_tx_cnt >= min_multi_cnt
+        )
+        is_active_recent = (
+            len(recent_anoms) >= 3
+            or (recent_has_crit and recent_max_cons >= 4)
+            or (
+                recent_has_crit
+                and "POISSON_RAPID_REFUEL" in recent_rules
+                and len(recent_anoms) >= 2
+            )
+        )
+    else:
+        chronic_min_cnt = max(2, math.ceil(0.08 * eff_tx))
+        is_chronic_in_window = len(v_anoms) >= chronic_min_cnt and multi_consensus_tx_cnt >= 2
+        is_active_recent = (
+            len(recent_anoms) >= 2
+            or (recent_has_crit and recent_max_cons >= 3)
+            or (recent_has_crit and "POISSON_RAPID_REFUEL" in recent_rules)
+        )
 
+    if eff_tx >= 60 and len(v_anoms) <= 2 and multi_consensus_tx_cnt == 0 and not is_active_recent:
+        return (
+            "NORMAL",
+            round(min(22.0, max_risk * 20.0), 1),
+            distinct_rules,
+            "Seçili uzun dönemdeki tekil sapma istatistiksel olarak olağan sınırlar içinde kaldı.",
+            [],
+        )
+
+    anom_rate = len(v_anoms) / eff_tx
+    multi_rate = multi_consensus_tx_cnt / eff_tx
     algo_ratio = min(1.0, len(distinct_rules) / 5.0)
-    rate_factor = min(1.0, (len(v_anoms) / max(chronic_min_cnt, 1)) if not is_active_recent else 1.0)
+    rate_factor = min(1.0, max(anom_rate / 0.12, multi_rate / 0.06))
+    recency_factor = (
+        min(1.0, len(recent_anoms) / 3.0) if is_active_recent else (0.35 if recent_anoms else 0.0)
+    )
     consensus_pct = round(
-        min(99.0, (0.45 * max_risk + 0.35 * algo_ratio + 0.20 * rate_factor) * 100.0), 1
+        min(
+            99.0,
+            (0.35 * max_risk + 0.25 * algo_ratio + 0.25 * rate_factor + 0.15 * recency_factor)
+            * 100.0,
+        ),
+        1,
     )
 
-    is_recommended = (
-        len(distinct_rules) >= 2
-        and (max_tx_consensus >= 2 or has_critical)
-        and (is_active_recent or is_chronic_in_window)
+    has_physical_overfill = "TANK_CAPACITY_OVERFILL" in seen_r
+    has_chronic_peer = "CHRONIC_PEER_OUTLIER" in seen_r
+    night_only_signal = (
+        seen_r.issubset({"NIGHT_OUT_OF_HOURS_REFUEL", "ISOLATION_FOREST_OUTLIER"})
+        and total_excess <= 0.0
+    )
+
+    is_recommended = (not night_only_signal) and (
+        has_physical_overfill
+        or has_chronic_peer
+        or (
+            len(distinct_rules) >= 2
+            and (max_tx_consensus >= 2 or has_critical)
+            and (is_active_recent or is_chronic_in_window)
+        )
     )
     status = "INSPECTION_RECOMMENDED" if is_recommended else "WATCHLIST"
 
@@ -314,6 +389,10 @@ def _build_vehicle_inspection_verdict(
         reasons.append(
             f"İncelenen {eff_tx} dolumun {len(v_anoms)} tanesinde aracın olağan tüketim düzenini aşan toplam +{total_excess:.1f} m³ fazla yakıt sarfiyatı görüldü."
         )
+        if "CHRONIC_PEER_OUTLIER" in seen_r:
+            reasons.append(
+                "Aynı marka/model emsal otobüslerle kıyaslandığında dönem boyunca kronik olarak yüksek yakıt tüketimi (m³/100 km) saptandı."
+            )
         if "SPC_3SIGMA_BREACH" in seen_r or "ROBUST_MAD_OUTLIER" in seen_r:
             reasons.append(
                 f"Gidilen kilometreye kıyasla tek seferde aracın kendi normal ortalamasının ({avg_metric:.1f} m³/100km) belirgin üzerinde yüksek yakıt tüketimi oluştu."
@@ -326,18 +405,19 @@ def _build_vehicle_inspection_verdict(
             reasons.append(
                 "Alınan gaz miktarı ile kat edilen mesafe arasındaki denge, aracın ve filonun olağan seyriyle örtüşmüyor."
             )
-        reasons.append(
-            "Olası Doğal / Çevresel Nedenler: Yoğun klima/kalorifer kullanımı, yokuşlu veya sıkışık trafikli hatta görevlendirme, yüksek yolcu doluluğu, uzun rölanti veya istasyon pompa basınç (bar) farkı bu artışı doğal olarak yaratmış olabilir."
-        )
         action = (
-            "Önce aracın hat/trafik ve klima yükü kontrol edilmeli; doğal bir işletme nedeni yoksa enjektör, regülatör basıncı ve gaz sızdırmazlık kontrolü yapılmalı."
+            "Enjektör, regülatör basıncı ve gaz sızdırmazlık kontrolü ile pompa ikmal fişlerinin çapraz doğrulaması önerilir."
             if is_recommended
-            else "Önleyici İzleme: Tüketim farkı şimdilik sınırlı düzeyde; hat ve mevsim koşulları göz önünde bulundurularak gelecek dolumlar izlenmeli."
+            else "Önleyici İzleme: Tüketim farkı şimdilik sınırlı düzeyde; gelecek dolumlarda tekrarlanıp tekrarlanmadığı izlenmeli."
         )
     else:
         reasons.append(
             f"İncelenen {eff_tx} işlemin {len(v_anoms)} tanesinde olağan dolum düzeninin dışında toplam +{total_excess:.1f} L fazla motorin alımı görüldü."
         )
+        if "TANK_CAPACITY_OVERFILL" in seen_r:
+            reasons.append(
+                "Tek fişte veya 60 dakika içinde aracın kendi fiziksel depo kapasitesini aşan motorin kaydı saptandı."
+            )
         if "POISSON_RAPID_REFUEL" in seen_r:
             reasons.append(
                 "Normal bir seferde deponun bitmesi beklenmeyecek kadar kısa aralıkla (< 6 saat) peş peşe yüksek litreli dolum yapıldı."
@@ -346,17 +426,18 @@ def _build_vehicle_inspection_verdict(
             reasons.append(
                 "Standart sefer saatleri dışında (gece 00:00–05:00 aralığında) yakıt alımı gerçekleştirildi."
             )
-        if "EWMA_FREQUENCY_DRIFT" in seen_r or "STATION_EXCESS_VOLUME" in seen_r:
+        if "EWMA_FREQUENCY_DRIFT" in seen_r:
             reasons.append(
-                "Aynı istasyondaki eşdeğer otobüslere veya aracın kendi geçmişine göre daha sık ya da tek seferde daha yüksek miktarda yakıt alındı."
+                "Aracın kendi geçmiş düzenine kıyasla istasyona giriş sıklığı ve saatlik yakıt çekiş hızı belirgin biçimde arttı."
             )
-        reasons.append(
-            "Olası Doğal / Çevresel Nedenler: Motorin verisinde kilometre sayacı bulunmadığından; çift vardiya, ek sefer, uzun hat görevi veya sabah erken çıkış öncesi hazırlık ikmali bu durumu doğal olarak açıklayabilir."
-        )
+        elif "STATION_EXCESS_VOLUME" in seen_r:
+            reasons.append(
+                "Aracın kendi olağan dolum düzeninin üzerinde yüksek hacimli alım saptandı."
+            )
         action = (
-            "Önce aracın o günkü vardiya, ek sefer ve görev cetveli kontrol edilmeli; fazladan yol/görev karşılığı yoksa istasyon pompa fişi ve taşıt tanıma kayıtları incelenmeli."
+            "İstasyon pompa fişi, taşıt tanıma kaydı ve depo/şoför vardiya kayıtlarının çapraz kontrolü önerilir."
             if is_recommended
-            else "Önleyici İzleme: Süre veya saat farkı tekil düzeyde kaldı; vardiya planıyla uyumu kontrol edilerek izlenmeli."
+            else "Önleyici İzleme: Süre veya saat farkı tekil düzeyde kaldı; gelecek dolumlarla birlikte takip edilmeli."
         )
 
     return status, consensus_pct, distinct_rules, action.strip(), reasons
@@ -383,24 +464,23 @@ async def get_dashboard_overview(
             select(
                 func.count(Vehicle.id).label("total"),
                 func.sum(case((Vehicle.fuel_type == FuelType.CNG.value, 1), else_=0)).label("cng"),
-                func.sum(case((Vehicle.fuel_type == FuelType.DIESEL.value, 1), else_=0)).label("diesel"),
+                func.sum(case((Vehicle.fuel_type == FuelType.DIESEL.value, 1), else_=0)).label(
+                    "diesel"
+                ),
                 func.avg(Vehicle.data_quality_score).label("avg_q"),
             )
         )
     ).one()
 
+    dsl_start_dt, dsl_end_dt_excl = _diesel_ts_bounds(start_date, end_date)
     cng_cnt_stmt = select(func.count(CngTransaction.id))
     dsl_cnt_stmt = select(func.count(DieselTransaction.id))
-    if start_date is not None:
+    if start_date is not None and dsl_start_dt is not None:
         cng_cnt_stmt = cng_cnt_stmt.where(CngTransaction.refuel_date >= start_date)
-        dsl_cnt_stmt = dsl_cnt_stmt.where(
-            func.date(DieselTransaction.refuel_timestamp) >= start_date.isoformat()
-        )
-    if end_date is not None:
+        dsl_cnt_stmt = dsl_cnt_stmt.where(DieselTransaction.refuel_timestamp >= dsl_start_dt)
+    if end_date is not None and dsl_end_dt_excl is not None:
         cng_cnt_stmt = cng_cnt_stmt.where(CngTransaction.refuel_date <= end_date)
-        dsl_cnt_stmt = dsl_cnt_stmt.where(
-            func.date(DieselTransaction.refuel_timestamp) <= end_date.isoformat()
-        )
+        dsl_cnt_stmt = dsl_cnt_stmt.where(DieselTransaction.refuel_timestamp < dsl_end_dt_excl)
 
     cng_tx_cnt = int((await session.execute(cng_cnt_stmt)).scalar_one() or 0)
     diesel_tx_cnt = int((await session.execute(dsl_cnt_stmt)).scalar_one() or 0)
@@ -410,7 +490,9 @@ async def get_dashboard_overview(
             select(
                 func.count(QuarantineRecord.id).label("total"),
                 func.sum(
-                    case((QuarantineRecord.severity == QuarantineSeverity.REJECTED.value, 1), else_=0)
+                    case(
+                        (QuarantineRecord.severity == QuarantineSeverity.REJECTED.value, 1), else_=0
+                    )
                 ).label("rej"),
                 func.sum(
                     case(
@@ -434,18 +516,30 @@ async def get_dashboard_overview(
     )
 
     anom_stmt = select(
-        func.sum(case((AnomalyDetection.engine_type == FuelType.CNG.value, 1), else_=0)).label("cng_a"),
-        func.sum(case((AnomalyDetection.engine_type == FuelType.DIESEL.value, 1), else_=0)).label("diesel_a"),
-        func.sum(case((AnomalyDetection.severity == AnomalySeverity.CRITICAL.value, 1), else_=0)).label("crit_a"),
+        func.sum(case((AnomalyDetection.engine_type == FuelType.CNG.value, 1), else_=0)).label(
+            "cng_a"
+        ),
+        func.sum(case((AnomalyDetection.engine_type == FuelType.DIESEL.value, 1), else_=0)).label(
+            "diesel_a"
+        ),
+        func.sum(
+            case((AnomalyDetection.severity == AnomalySeverity.CRITICAL.value, 1), else_=0)
+        ).label("crit_a"),
         func.sum(
             case(
-                (AnomalyDetection.engine_type == FuelType.CNG.value, AnomalyDetection.estimated_excess_fuel),
+                (
+                    AnomalyDetection.engine_type == FuelType.CNG.value,
+                    AnomalyDetection.estimated_excess_fuel,
+                ),
                 else_=0.0,
             )
         ).label("ex_cng"),
         func.sum(
             case(
-                (AnomalyDetection.engine_type == FuelType.DIESEL.value, AnomalyDetection.estimated_excess_fuel),
+                (
+                    AnomalyDetection.engine_type == FuelType.DIESEL.value,
+                    AnomalyDetection.estimated_excess_fuel,
+                ),
                 else_=0.0,
             )
         ).label("ex_diesel"),
@@ -453,12 +547,12 @@ async def get_dashboard_overview(
     if is_windowed:
         cng_sub = select(CngTransaction.id)
         dsl_sub = select(DieselTransaction.id)
-        if start_date is not None:
+        if start_date is not None and dsl_start_dt is not None:
             cng_sub = cng_sub.where(CngTransaction.refuel_date >= start_date)
-            dsl_sub = dsl_sub.where(func.date(DieselTransaction.refuel_timestamp) >= start_date.isoformat())
-        if end_date is not None:
+            dsl_sub = dsl_sub.where(DieselTransaction.refuel_timestamp >= dsl_start_dt)
+        if end_date is not None and dsl_end_dt_excl is not None:
             cng_sub = cng_sub.where(CngTransaction.refuel_date <= end_date)
-            dsl_sub = dsl_sub.where(func.date(DieselTransaction.refuel_timestamp) <= end_date.isoformat())
+            dsl_sub = dsl_sub.where(DieselTransaction.refuel_timestamp < dsl_end_dt_excl)
         anom_stmt = anom_stmt.where(
             or_(
                 AnomalyDetection.cng_tx_id.in_(cng_sub),
@@ -482,12 +576,12 @@ async def get_dashboard_overview(
     else:
         c_vol_stmt = select(CngTransaction.volume_m3)
         d_vol_stmt = select(DieselTransaction.station_name, DieselTransaction.volume_liters)
-        if start_date is not None:
+        if start_date is not None and dsl_start_dt is not None:
             c_vol_stmt = c_vol_stmt.where(CngTransaction.refuel_date >= start_date)
-            d_vol_stmt = d_vol_stmt.where(func.date(DieselTransaction.refuel_timestamp) >= start_date.isoformat())
-        if end_date is not None:
+            d_vol_stmt = d_vol_stmt.where(DieselTransaction.refuel_timestamp >= dsl_start_dt)
+        if end_date is not None and dsl_end_dt_excl is not None:
             c_vol_stmt = c_vol_stmt.where(CngTransaction.refuel_date <= end_date)
-            d_vol_stmt = d_vol_stmt.where(func.date(DieselTransaction.refuel_timestamp) <= end_date.isoformat())
+            d_vol_stmt = d_vol_stmt.where(DieselTransaction.refuel_timestamp < dsl_end_dt_excl)
         c_vols = [float(x) for x in (await session.execute(c_vol_stmt)).scalars().all()]
         d_pairs = [(str(r[0]), float(r[1])) for r in (await session.execute(d_vol_stmt)).all()]
         dyn_benf = _compute_dynamic_benfords_sync(c_vols, d_pairs)
@@ -546,7 +640,9 @@ async def get_anomaly_workbench_summary(
     v_stmt = select(Vehicle).where(Vehicle.fuel_type == fuel_type.value)
     if selected_ids:
         v_stmt = v_stmt.where(Vehicle.id.in_(selected_ids))
-    vehicles = list((await session.execute(v_stmt.order_by(Vehicle.plate_number.asc()))).scalars().all())
+    vehicles = list(
+        (await session.execute(v_stmt.order_by(Vehicle.plate_number.asc()))).scalars().all()
+    )
     scope_v_ids = [v.id for v in vehicles]
 
     if not selected_ids:
@@ -605,9 +701,13 @@ async def get_anomaly_workbench_summary(
                 func.avg(DieselTransaction.delta_hours).label("metric"),
             ).where(DieselTransaction.vehicle_id.in_(sub))
             if start_date is not None:
-                d_q = d_q.where(func.date(DieselTransaction.refuel_timestamp) >= start_date.isoformat())
+                d_q = d_q.where(
+                    func.date(DieselTransaction.refuel_timestamp) >= start_date.isoformat()
+                )
             if end_date is not None:
-                d_q = d_q.where(func.date(DieselTransaction.refuel_timestamp) <= end_date.isoformat())
+                d_q = d_q.where(
+                    func.date(DieselTransaction.refuel_timestamp) <= end_date.isoformat()
+                )
             d_rows = (await session.execute(d_q.group_by(DieselTransaction.vehicle_id))).all()
             for r in d_rows:
                 tx_stats_by_vid[int(r.vehicle_id)] = (
@@ -621,13 +721,17 @@ async def get_anomaly_workbench_summary(
     for i in range(0, len(scope_v_ids), 800):
         sub = scope_v_ids[i : i + 800]
         part = (
-            await session.execute(
-                select(AnomalyDetection).where(
-                    AnomalyDetection.engine_type == fuel_type.value,
-                    AnomalyDetection.vehicle_id.in_(sub),
+            (
+                await session.execute(
+                    select(AnomalyDetection).where(
+                        AnomalyDetection.engine_type == fuel_type.value,
+                        AnomalyDetection.vehicle_id.in_(sub),
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         anom_rows.extend(a for a in part if _is_anomaly_in_window(a, start_date, end_date))
 
     detector_counts: dict[str, int] = (
@@ -636,14 +740,15 @@ async def get_anomaly_workbench_summary(
             "EWMA_CREEPING_DRIFT": 0,
             "CUSUM_PERSISTENT_SHIFT": 0,
             "ROBUST_MAD_OUTLIER": 0,
+            "CHRONIC_PEER_OUTLIER": 0,
             "ISOLATION_FOREST_OUTLIER": 0,
         }
         if fuel_type == FuelType.CNG
         else {
+            "TANK_CAPACITY_OVERFILL": 0,
             "POISSON_RAPID_REFUEL": 0,
             "NIGHT_OUT_OF_HOURS_REFUEL": 0,
             "EWMA_FREQUENCY_DRIFT": 0,
-            "STATION_EXCESS_VOLUME": 0,
             "ISOLATION_FOREST_OUTLIER": 0,
         }
     )
@@ -774,6 +879,12 @@ def _dto_to_smart_report_schema(rep: Any, dry_run: bool) -> SmartImportReportSch
             for cm in getattr(rep, "column_mappings", [])
         ],
         new_extra_columns=list(getattr(rep, "new_extra_columns", [])),
+        inactive_empty_count=int(getattr(rep, "inactive_empty_count", 0)),
+        missing_odometer_preserved_count=int(getattr(rep, "missing_odometer_preserved_count", 0)),
+        rejected_quarantine_count=int(getattr(rep, "rejected_quarantine_count", 0)),
+        isolated_warning_count=int(getattr(rep, "isolated_warning_count", 0)),
+        row_accounting_balanced=bool(getattr(rep, "row_accounting_balanced", True)),
+        quarantine_breakdown=dict(getattr(rep, "quarantine_breakdown", {})),
     )
 
 
@@ -848,7 +959,12 @@ async def sync_workspace_excel_file(
             for fp in sorted(folder.iterdir())
             if fp.is_file() and fp.suffix.lower() in {".xlsx", ".xls", ".csv"}
         ]
-        files.sort(key=lambda p: (0 if "YAKIT" in p.name.upper() else 1 if "SEFER" in p.name.upper() else 2, p.name))
+        files.sort(
+            key=lambda p: (
+                0 if "YAKIT" in p.name.upper() else 1 if "SEFER" in p.name.upper() else 2,
+                p.name,
+            )
+        )
 
         tot_rows = 0
         tot_dups = 0
@@ -856,6 +972,12 @@ async def sync_workspace_excel_file(
         tot_upd = 0
         tot_unch = 0
         tot_quar = 0
+        tot_inactive = 0
+        tot_missing_odo = 0
+        tot_rejected = 0
+        tot_isolated = 0
+        all_balanced = True
+        merged_q: dict[str, int] = {}
         t0 = time.perf_counter()
         all_samples: list[DiffSampleSchema] = []
         all_sheets: list[SheetDetectionSchema] = []
@@ -877,6 +999,14 @@ async def sync_workspace_excel_file(
             tot_upd += sch.updated_count
             tot_unch += sch.unchanged_skipped_count
             tot_quar += sch.quarantined_count
+            tot_inactive += sch.inactive_empty_count
+            tot_missing_odo += sch.missing_odometer_preserved_count
+            tot_rejected += sch.rejected_quarantine_count
+            tot_isolated += sch.isolated_warning_count
+            if not sch.row_accounting_balanced:
+                all_balanced = False
+            for k_q, v_q in sch.quarantine_breakdown.items():
+                merged_q[k_q] = merged_q.get(k_q, 0) + v_q
             for s in sch.samples:
                 if len(all_samples) < 12:
                     all_samples.append(s)
@@ -901,6 +1031,7 @@ async def sync_workspace_excel_file(
 
         orch = AnalyticsOrchestratorService(session)
         await orch.run_full_phase1_analysis()
+        await checkpoint_sqlite_wal(mode="PASSIVE")
         return SmartImportReportSchema(
             file_name=f"Tüm Klasör ({len(files)} Excel Dosyası)",
             source_type=SourceFileType.AUTO_WORKBOOK,
@@ -916,6 +1047,12 @@ async def sync_workspace_excel_file(
             sheets_detected=all_sheets,
             column_mappings=all_cols,
             new_extra_columns=extra_cols,
+            inactive_empty_count=tot_inactive,
+            missing_odometer_preserved_count=tot_missing_odo,
+            rejected_quarantine_count=tot_rejected,
+            isolated_warning_count=tot_isolated,
+            row_accounting_balanced=all_balanced,
+            quarantine_breakdown=merged_q,
         )
 
     safe_path = (folder / Path(file_name).name).resolve()
@@ -931,6 +1068,7 @@ async def sync_workspace_excel_file(
     if (rep.inserted_count + rep.updated_count) > 0:
         orch = AnalyticsOrchestratorService(session)
         await orch.run_full_phase1_analysis()
+    await checkpoint_sqlite_wal(mode="PASSIVE")
     return _dto_to_smart_report_schema(rep, dry_run=False)
 
 
@@ -975,6 +1113,7 @@ async def execute_smart_excel_sync(
     if auto_analyze and (rep.inserted_count + rep.updated_count) > 0:
         orch = AnalyticsOrchestratorService(session)
         await orch.run_full_phase1_analysis()
+    await checkpoint_sqlite_wal(mode="PASSIVE")
 
     return _dto_to_smart_report_schema(rep, dry_run=False)
 
@@ -1085,6 +1224,85 @@ async def trigger_analytics_run(session: DbSessionDep) -> AnalysisSummarySchema:
     )
 
 
+@router.get("/ingestion/batches", response_model=list[IngestionBatchHistorySchema])
+async def list_ingestion_batches(
+    session: DbSessionDep,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> list[IngestionBatchHistorySchema]:
+    """Son dosya aktarımlarını ve satır özetlerini tarih sırasıyla döner."""
+    rows = (
+        (
+            await session.execute(
+                select(IngestionBatch).order_by(IngestionBatch.ingested_at.desc()).limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [
+        IngestionBatchHistorySchema(
+            id=b.id,
+            file_name=b.file_name,
+            source_type=b.source_type,
+            status=b.status,
+            total_rows=b.total_rows,
+            valid_rows=b.valid_rows,
+            quarantined_rows=b.quarantined_rows,
+            duplicate_rows_skipped=b.duplicate_rows_skipped,
+            duration_ms=b.duration_ms,
+            ingested_at=b.ingested_at,
+        )
+        for b in rows
+    ]
+
+
+@router.get("/system/storage-info", response_model=StorageInfoSchema)
+async def get_storage_info(session: DbSessionDep) -> StorageInfoSchema:
+    """Yerel veritabanı kalıcılığı, boyutu ve kayıt özeti bilgisini döner."""
+    settings = get_settings()
+    db_url = settings.database_url
+    is_sqlite = db_url.startswith("sqlite")
+    db_file_name = "fuel_analytics.db"
+    db_size_kb = 0.0
+
+    if is_sqlite:
+        raw_path = db_url.split("///", 1)[-1].split("?", 1)[0]
+        if raw_path and raw_path != ":memory:":
+            p = Path(raw_path)
+            db_file_name = p.name
+            try:
+                if p.exists():
+                    wal_p = Path(f"{p}-wal")
+                    total_bytes = p.stat().st_size + (wal_p.stat().st_size if wal_p.exists() else 0)
+                    db_size_kb = round(total_bytes / 1024.0, 1)
+            except OSError:
+                db_size_kb = 0.0
+        else:
+            db_file_name = ":memory:"
+
+    total_batches = int(
+        (await session.execute(select(func.count(IngestionBatch.id)))).scalar_one() or 0
+    )
+    total_vehicles = int((await session.execute(select(func.count(Vehicle.id)))).scalar_one() or 0)
+
+    return StorageInfoSchema(
+        storage_mode="SQLite (Yerel)" if is_sqlite else "PostgreSQL",
+        db_file_name=db_file_name,
+        db_size_kb=db_size_kb,
+        wal_enabled=is_sqlite,
+        total_batches=total_batches,
+        total_vehicles=total_vehicles,
+        persistent_location_tr="Kullanıcı Uygulama Verisi (Otomatik Korunan Yerel Depolama)",
+    )
+
+
+@router.post("/system/checkpoint")
+async def trigger_wal_checkpoint() -> dict[str, Any]:
+    """WAL günlüğündeki yazımları ana SQLite dosyasına güvenli biçimde işler."""
+    ok = await checkpoint_sqlite_wal(mode="TRUNCATE")
+    return {"status": "ok", "checkpointed": ok}
+
+
 @router.get("/vehicles", response_model=PaginatedResponse[VehicleSchema])
 async def list_vehicles(
     session: DbSessionDep,
@@ -1110,10 +1328,14 @@ async def list_vehicles(
 
     total = int((await session.execute(count_stmt)).scalar_one() or 0)
     rows = (
-        await session.execute(
-            base.order_by(Vehicle.plate_number.asc()).limit(limit).offset(offset)
+        (
+            await session.execute(
+                base.order_by(Vehicle.plate_number.asc()).limit(limit).offset(offset)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
 
     items = [
         VehicleSchema(
@@ -1161,8 +1383,14 @@ async def list_quarantine_records(
 
     total = int((await session.execute(cnt)).scalar_one() or 0)
     rows = (
-        await session.execute(base.order_by(QuarantineRecord.id.desc()).limit(limit).offset(offset))
-    ).scalars().all()
+        (
+            await session.execute(
+                base.order_by(QuarantineRecord.id.desc()).limit(limit).offset(offset)
+            )
+        )
+        .scalars()
+        .all()
+    )
 
     items = [
         QuarantineItemSchema(
@@ -1199,15 +1427,19 @@ async def list_reconciliation_logs(
 
     total = int((await session.execute(cnt)).scalar_one() or 0)
     rows = (
-        await session.execute(
-            base.order_by(
-                VehicleReconciliationLog.is_duplicate_plate.desc(),
-                VehicleReconciliationLog.plate_number.asc(),
+        (
+            await session.execute(
+                base.order_by(
+                    VehicleReconciliationLog.is_duplicate_plate.desc(),
+                    VehicleReconciliationLog.plate_number.asc(),
+                )
+                .limit(limit)
+                .offset(offset)
             )
-            .limit(limit)
-            .offset(offset)
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
 
     items = [
         ReconciliationItemSchema(
@@ -1265,10 +1497,14 @@ async def list_engine_anomalies(
         )
 
     rows_all = (
-        await session.execute(
-            base.order_by(AnomalyDetection.ml_risk_score.desc(), AnomalyDetection.id.desc())
+        (
+            await session.execute(
+                base.order_by(AnomalyDetection.ml_risk_score.desc(), AnomalyDetection.id.desc())
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
 
     filtered = [
         r
@@ -1340,7 +1576,9 @@ async def get_cng_vehicle_spc_series(
     )
     mean_v, std_v, ucl_v = compute_robust_spc_bounds(valid_cons, sigma_mult=3.0)
     warn_ucl = mean_v + 2.0 * std_v
-    capped_cons = winsorize_series_for_memory_filters(valid_cons, center=mean_v, sigma=std_v, cap_sigma=3.5)
+    capped_cons = winsorize_series_for_memory_filters(
+        valid_cons, center=mean_v, sigma=std_v, cap_sigma=3.5
+    )
     ewma_vals = compute_ewma_series(capped_cons, alpha=0.30, baseline=mean_v)
     cusum_vals, cusum_h = compute_tabular_cusum_upper(
         capped_cons, target_mean=mean_v, sigma=std_v, slack_k_sigma=0.5
@@ -1378,7 +1616,9 @@ async def get_cng_vehicle_spc_series(
                 else 0
             )
             pct_suffix = f" (+%{pct_diff})" if pct_diff > 0 else ""
-            if "SPC_3SIGMA_BREACH" in rset or "ROBUST_MAD_OUTLIER" in rset:
+            if "CHRONIC_PEER_OUTLIER" in rset:
+                callout = f"Model Üstü Kronik Tüketim{pct_suffix}"
+            elif "SPC_3SIGMA_BREACH" in rset or "ROBUST_MAD_OUTLIER" in rset:
                 callout = f"Sınır Aşımı: Ani Tüketim{pct_suffix}"
             elif "CUSUM_PERSISTENT_SHIFT" in rset:
                 callout = f"Biriken Fazla Yakıt{pct_suffix}"
@@ -1402,9 +1642,7 @@ async def get_cng_vehicle_spc_series(
                     odometer_status=t.odometer_status,
                     anomaly_id=matched_anom.id if matched_anom else None,
                     anomaly_severity=matched_anom.severity if matched_anom else None,
-                    triggered_rules=list(matched_anom.triggered_rules_json)
-                    if matched_anom
-                    else [],
+                    triggered_rules=list(matched_anom.triggered_rules_json) if matched_anom else [],
                     point_callout_tr=callout,
                     plain_reason_tr=matched_anom.explanation_tr if matched_anom else None,
                 ),
@@ -1504,7 +1742,9 @@ async def get_diesel_vehicle_timeline_series(
         callout: str | None = None
         if matched_anom is not None:
             rset = set(matched_anom.triggered_rules_json or [])
-            if "POISSON_RAPID_REFUEL" in rset:
+            if "TANK_CAPACITY_OVERFILL" in rset:
+                callout = f"Depo Kapasitesi Aşımı ({t.volume_liters:.0f} L)"
+            elif "POISSON_RAPID_REFUEL" in rset:
                 dh_lbl = f" ({t.delta_hours:.1f} sa)" if t.delta_hours is not None else ""
                 callout = f"Kısa Süreli Alım{dh_lbl}"
             elif "STATION_EXCESS_VOLUME" in rset:
@@ -1568,9 +1808,13 @@ async def list_benford_reports(
         if fuel_type in (None, FuelType.DIESEL):
             d_stmt = select(DieselTransaction.station_name, DieselTransaction.volume_liters)
             if start_date is not None:
-                d_stmt = d_stmt.where(func.date(DieselTransaction.refuel_timestamp) >= start_date.isoformat())
+                d_stmt = d_stmt.where(
+                    func.date(DieselTransaction.refuel_timestamp) >= start_date.isoformat()
+                )
             if end_date is not None:
-                d_stmt = d_stmt.where(func.date(DieselTransaction.refuel_timestamp) <= end_date.isoformat())
+                d_stmt = d_stmt.where(
+                    func.date(DieselTransaction.refuel_timestamp) <= end_date.isoformat()
+                )
             d_pairs = [(str(r[0]), float(r[1])) for r in (await session.execute(d_stmt)).all()]
         return _compute_dynamic_benfords_sync(c_vols, d_pairs, fuel_filter=fuel_type)
 
@@ -1663,7 +1907,9 @@ async def _assemble_fleet_command_items(
     v_stmt = select(Vehicle)
     if only_vehicle_id is not None:
         v_stmt = v_stmt.where(Vehicle.id == only_vehicle_id)
-    vehicles = list((await session.execute(v_stmt.order_by(Vehicle.plate_number.asc()))).scalars().all())
+    vehicles = list(
+        (await session.execute(v_stmt.order_by(Vehicle.plate_number.asc()))).scalars().all()
+    )
     if not vehicles:
         return [], {}
 
@@ -1699,6 +1945,7 @@ async def _assemble_fleet_command_items(
 
     # Motorin agregasyonu
     dsl_stats: dict[int, tuple[int, float, float, float | None, str | None, str]] = {}
+    dsl_start_dt, dsl_end_dt_excl = _diesel_ts_bounds(start_date, end_date)
     for i in range(0, len(v_ids), 800):
         sub = v_ids[i : i + 800]
         d_q = select(
@@ -1710,10 +1957,10 @@ async def _assemble_fleet_command_items(
             func.max(DieselTransaction.refuel_timestamp).label("last_ts"),
             func.max(DieselTransaction.station_name).label("st"),
         ).where(DieselTransaction.vehicle_id.in_(sub))
-        if start_date is not None:
-            d_q = d_q.where(func.date(DieselTransaction.refuel_timestamp) >= start_date.isoformat())
-        if end_date is not None:
-            d_q = d_q.where(func.date(DieselTransaction.refuel_timestamp) <= end_date.isoformat())
+        if dsl_start_dt is not None:
+            d_q = d_q.where(DieselTransaction.refuel_timestamp >= dsl_start_dt)
+        if dsl_end_dt_excl is not None:
+            d_q = d_q.where(DieselTransaction.refuel_timestamp < dsl_end_dt_excl)
         d_rows = (await session.execute(d_q.group_by(DieselTransaction.vehicle_id))).all()
         for r in d_rows:
             last_str = None
@@ -1733,8 +1980,14 @@ async def _assemble_fleet_command_items(
     for i in range(0, len(v_ids), 800):
         sub = v_ids[i : i + 800]
         a_rows = (
-            await session.execute(select(AnomalyDetection).where(AnomalyDetection.vehicle_id.in_(sub)))
-        ).scalars().all()
+            (
+                await session.execute(
+                    select(AnomalyDetection).where(AnomalyDetection.vehicle_id.in_(sub))
+                )
+            )
+            .scalars()
+            .all()
+        )
         for a in a_rows:
             if _is_anomaly_in_window(a, start_date, end_date):
                 anom_by_vid.setdefault(a.vehicle_id, []).append(a)
@@ -1744,10 +1997,16 @@ async def _assemble_fleet_command_items(
     for i in range(0, len(v_ids), 800):
         sub = v_ids[i : i + 800]
         p_rows = (
-            await session.execute(
-                select(VehicleOperationalProfile).where(VehicleOperationalProfile.vehicle_id.in_(sub))
+            (
+                await session.execute(
+                    select(VehicleOperationalProfile).where(
+                        VehicleOperationalProfile.vehicle_id.in_(sub)
+                    )
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         for p in p_rows:
             prof_by_vid[p.vehicle_id] = p
 
@@ -1776,7 +2035,9 @@ async def _assemble_fleet_command_items(
         if latest_km is None and prof is not None and prof.latest_odometer_km:
             latest_km = prof.latest_odometer_km
 
-        stations_str = (prof.stations_visited if prof and prof.stations_visited else st_name) or v.current_garage
+        stations_str = (
+            prof.stations_visited if prof and prof.stations_visited else st_name
+        ) or v.current_garage
         v_anoms = anom_by_vid.get(v.id, [])
         crit_cnt = sum(1 for x in v_anoms if x.severity == AnomalySeverity.CRITICAL.value)
         excess_f = round(sum(float(x.estimated_excess_fuel or 0.0) for x in v_anoms), 1)
@@ -1794,9 +2055,7 @@ async def _assemble_fleet_command_items(
 
         est_km_9m = float(prof.est_km_9m) if prof else 0.0
         fuel_base_9m = (
-            float(prof.nine_month_fuel_volume)
-            if (prof and prof.nine_month_fuel_volume)
-            else vol
+            float(prof.nine_month_fuel_volume) if (prof and prof.nine_month_fuel_volume) else vol
         )
         op_per_100km: float | None = None
         if is_windowed and f_enum == FuelType.CNG and metric > 0:
@@ -1914,17 +2173,23 @@ async def get_vehicle_360_dossier(
 
     prof = (
         await session.execute(
-            select(VehicleOperationalProfile).where(VehicleOperationalProfile.vehicle_id == vehicle_id)
+            select(VehicleOperationalProfile).where(
+                VehicleOperationalProfile.vehicle_id == vehicle_id
+            )
         )
     ).scalar_one_or_none()
 
     monthly_points: list[MonthlyFuelPointSchema] = []
     if not is_windowed and prof and prof.monthly_fuel_json:
         for m_lbl, m_val in prof.monthly_fuel_json.items():
-            monthly_points.append(MonthlyFuelPointSchema(month_label=m_lbl, volume=round(float(m_val), 1)))
+            monthly_points.append(
+                MonthlyFuelPointSchema(month_label=m_lbl, volume=round(float(m_val), 1))
+            )
 
     recent_refuels: list[RecentRefuelItemSchema] = []
-    extra_attrs: dict[str, Any] = dict(prof.extra_profile_json) if (prof and prof.extra_profile_json) else {}
+    extra_attrs: dict[str, Any] = (
+        dict(prof.extra_profile_json) if (prof and prof.extra_profile_json) else {}
+    )
 
     if v_item.fuel_type == FuelType.CNG:
         c_stmt = select(CngTransaction).where(CngTransaction.vehicle_id == vehicle_id)
@@ -1974,13 +2239,19 @@ async def get_vehicle_360_dossier(
     else:
         d_stmt = select(DieselTransaction).where(DieselTransaction.vehicle_id == vehicle_id)
         if start_date is not None:
-            d_stmt = d_stmt.where(func.date(DieselTransaction.refuel_timestamp) >= start_date.isoformat())
+            d_stmt = d_stmt.where(
+                func.date(DieselTransaction.refuel_timestamp) >= start_date.isoformat()
+            )
         if end_date is not None:
-            d_stmt = d_stmt.where(func.date(DieselTransaction.refuel_timestamp) <= end_date.isoformat())
+            d_stmt = d_stmt.where(
+                func.date(DieselTransaction.refuel_timestamp) <= end_date.isoformat()
+            )
         txs_d = list(
             (
                 await session.execute(
-                    d_stmt.order_by(DieselTransaction.refuel_timestamp.desc(), DieselTransaction.id.desc())
+                    d_stmt.order_by(
+                        DieselTransaction.refuel_timestamp.desc(), DieselTransaction.id.desc()
+                    )
                 )
             )
             .scalars()
@@ -2020,20 +2291,28 @@ async def get_vehicle_360_dossier(
             )
 
     route_rows = (
-        await session.execute(
-            select(VehicleRouteSummary)
-            .where(VehicleRouteSummary.vehicle_id == vehicle_id)
-            .order_by(VehicleRouteSummary.trips_12d.desc())
+        (
+            await session.execute(
+                select(VehicleRouteSummary)
+                .where(VehicleRouteSummary.vehicle_id == vehicle_id)
+                .order_by(VehicleRouteSummary.trips_12d.desc())
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
 
     driver_rows = (
-        await session.execute(
-            select(VehicleDriverSummary)
-            .where(VehicleDriverSummary.vehicle_id == vehicle_id)
-            .order_by(VehicleDriverSummary.trips_12d.desc())
+        (
+            await session.execute(
+                select(VehicleDriverSummary)
+                .where(VehicleDriverSummary.vehicle_id == vehicle_id)
+                .order_by(VehicleDriverSummary.trips_12d.desc())
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
 
     return Vehicle360DossierResponse(
         vehicle=v_item,
@@ -2275,9 +2554,7 @@ async def get_executive_intelligence(
 
     chronic_by_vid = {c.vehicle_id: c for c in chronic_list}
     tank_vids = {t.vehicle_id for t in tank_findings}
-    candidate_vids = sorted(
-        set(anoms_by_vid.keys()) | set(chronic_by_vid.keys()) | tank_vids
-    )
+    candidate_vids = sorted(set(anoms_by_vid.keys()) | set(chronic_by_vid.keys()) | tank_vids)
 
     latest_wave_pct = seasonal_waves[-1].wave_pct if seasonal_waves else None
     attributions: list[VehicleActionAttributionSchema] = []
@@ -2388,4 +2665,3 @@ async def get_executive_intelligence(
         ],
         action_attributions=attributions[:40],
     )
-

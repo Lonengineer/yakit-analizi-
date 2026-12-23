@@ -497,9 +497,9 @@ async function registerMockApiRoutes(page: Page): Promise<void> {
           total_vehicles: 2,
           cng_vehicles: 1,
           diesel_vehicles: 1,
-          inspection_recommended_count: 2,
+          inspection_recommended_count: 1,
           watchlist_count: 0,
-          normal_count: 0,
+          normal_count: 1,
           total_cng_volume_m3: 88450,
           total_diesel_volume_liters: 194200,
           total_est_passengers_9m: 280000,
@@ -562,10 +562,10 @@ async function registerMockApiRoutes(page: Page): Promise<void> {
               anomaly_count: 2,
               critical_count: 0,
               excess_fuel: 112.0,
-              consensus_score_pct: 80,
-              inspection_status: 'INSPECTION_RECOMMENDED',
-              distinct_algorithms: ['POISSON_RAPID_REFUEL'],
-              recommended_action_tr: 'Vardiya kontrolü',
+              consensus_score_pct: 12,
+              inspection_status: 'NORMAL',
+              distinct_algorithms: [],
+              recommended_action_tr: 'Olağan seyir',
               distinct_routes_count: 3,
               distinct_drivers_count: 5,
               trips_12d: 44,
@@ -777,6 +777,159 @@ async function registerMockApiRoutes(page: Page): Promise<void> {
       return;
     }
 
+    if (pathname.includes('/fleet/vehicles/') && pathname.endsWith('/dossier')) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          vehicle: {
+            vehicle_id: 101,
+            plate_number: '42 BLD 104',
+            brand: 'Karsan',
+            model: 'Atak',
+            fuel_type: 'CNG',
+            body_type: 'Standart',
+            manufacture_year: 2022,
+            vehicle_age: 4,
+            current_garage: 'YAZIR GARAJI',
+            passenger_capacity: 85,
+            data_quality_score: 98.5,
+            tx_count: 44,
+            total_fuel_volume: 4920.5,
+            fuel_unit: 'm³',
+            avg_primary_metric: 46.8,
+            latest_odometer_km: 121105,
+            last_refuel_label: '2026-11-30',
+            stations_visited: 'YAZIR CNG',
+            anomaly_count: 3,
+            critical_count: 1,
+            excess_fuel: 94.2,
+            consensus_score_pct: 86,
+            inspection_status: 'INSPECTION_RECOMMENDED',
+            distinct_algorithms: ['SPC_3SIGMA_BREACH', 'EWMA_CREEPING_DRIFT'],
+            recommended_action_tr: 'Enjektör ve regülatör basınç kontrolü önerilir.',
+            distinct_routes_count: 0,
+            distinct_drivers_count: 0,
+            trips_12d: 0,
+            est_km_9m: 0,
+            est_passengers_9m: 0,
+            route_codes_csv: '',
+            fuel_per_100km_operational: 46.8,
+          },
+          monthly_fuel: [
+            { month_label: '2026-10', volume: 2380.0, tx_count: 21 },
+            { month_label: '2026-11', volume: 2540.5, tx_count: 23 },
+          ],
+          routes: [],
+          drivers: [],
+          recent_refuels: [
+            {
+              tx_id: 1002,
+              timestamp_label: '30.11.2026 08:15',
+              location_name: 'YAZIR CNG',
+              volume: 211.0,
+              unit: 'm³',
+              odometer_km: 121105,
+              metric_label: '58,6 m³/100km',
+            },
+          ],
+          inspection_reasons_tr: [
+            'Son 100 km tüketimi 58,6 m³ seviyesine çıktı (normal ort. 38,4 m³).',
+          ],
+          extra_attributes: {},
+        }),
+      });
+      return;
+    }
+
+    if (pathname.includes('/ingestion/workspace-files')) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([]),
+      });
+      return;
+    }
+
+    if (
+      pathname.includes('/vehicles') &&
+      !pathname.includes('/spc-series') &&
+      !pathname.includes('/timeline-series')
+    ) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          items: [
+            {
+              vehicle_id: 101,
+              plate_number: '42 BLD 104',
+              brand: 'Karsan',
+              model: 'Atak',
+              fuel_type: 'CNG',
+              manufacture_year: 2022,
+              current_garage: 'YAZIR GARAJI',
+              data_quality_score: 98.5,
+            },
+            {
+              vehicle_id: 202,
+              plate_number: '42 BLD 318',
+              brand: 'Mercedes-Benz',
+              model: 'Conecto G',
+              fuel_type: 'DIESEL',
+              manufacture_year: 2021,
+              current_garage: 'MERAM GARAJI',
+              data_quality_score: 97.9,
+            },
+          ],
+          total: 2,
+          limit: 500,
+          offset: 0,
+          has_more: false,
+        }),
+      });
+      return;
+    }
+
+    if (pathname.includes('/ingestion/batches')) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          {
+            id: 1,
+            file_name: 'filo_yakit_2026.xlsx [CNG Kayıtları]',
+            source_type: 'AUTO_WORKBOOK',
+            status: 'COMPLETED',
+            total_rows: 1846,
+            valid_rows: 1840,
+            quarantined_rows: 6,
+            duplicate_rows_skipped: 0,
+            duration_ms: 412.5,
+            ingested_at: '2026-11-30T10:15:00Z',
+          },
+        ]),
+      });
+      return;
+    }
+
+    if (pathname.includes('/system/storage-info')) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          storage_mode: 'SQLite (Yerel)',
+          db_file_name: 'fuel_analytics.db',
+          db_size_kb: 1840.5,
+          wal_enabled: true,
+          total_batches: 1,
+          total_vehicles: 2,
+          persistent_location_tr: 'Kullanıcı Uygulama Verisi (Otomatik Korunan Yerel Depolama)',
+        }),
+      });
+      return;
+    }
+
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -981,11 +1134,17 @@ test.describe('Filo Yakıt Analizi — Genel Bakış, Kabuk, Erişilebilirlik ve
         const secBtn = document.querySelector('[data-testid="overview-all-buses-btn"]')!;
         const secBorder = getComputedStyle(secBtn).borderTopColor;
 
+        const sidebarEl = document.querySelector('[data-testid="app-sidebar"]')!;
+        const sidebarBg = getComputedStyle(sidebarEl).backgroundColor;
+        const sidebarTitle = sidebarEl.querySelector('.nav-item-title')!;
+        const sidebarTextColor = getComputedStyle(sidebarTitle).color;
+
         return {
           headingOnCanvas: ratio(h1Color, canvasBg),
           mutedOnCard: ratio(mutedColor, cardBg),
           ctaTextOnBg: ratio(ctaStyle.color, ctaStyle.backgroundColor),
           controlBorderOnCanvas: ratio(secBorder, canvasBg),
+          sidebarTextOnBg: ratio(sidebarTextColor, sidebarBg),
         };
       });
 
@@ -993,6 +1152,7 @@ test.describe('Filo Yakıt Analizi — Genel Bakış, Kabuk, Erişilebilirlik ve
       expect(contrastResults.mutedOnCard).toBeGreaterThanOrEqual(4.5);
       expect(contrastResults.ctaTextOnBg).toBeGreaterThanOrEqual(4.5);
       expect(contrastResults.controlBorderOnCanvas).toBeGreaterThanOrEqual(3.0);
+      expect(contrastResults.sidebarTextOnBg).toBeGreaterThanOrEqual(4.5);
 
       for (const vp of viewports) {
         await page.setViewportSize(vp);
@@ -1010,23 +1170,24 @@ test.describe('Filo Yakıt Analizi — Genel Bakış, Kabuk, Erişilebilirlik ve
           await page.screenshot({
             path: `${screenshotDir}/overview-${theme}-1440x900.png`,
             fullPage: false,
+            animations: 'disabled',
           });
         }
       }
     }
 
-    // Daraltılmış yan menüde erişilebilir adlar ve Radix Tooltip kontrolü + Tüm Otobüsler tablosunda sağa hizalama
+    // Daraltılmış yan menüde erişilebilir adlar ve Radix Tooltip kontrolü + Otobüsler tablosunda sağa hizalama
     await page.setViewportSize({ width: 1100, height: 700 });
     await page.getByTestId('sidebar-collapse-toggle').click();
     await expect(page.getByTestId('app-sidebar')).toHaveAttribute('data-collapsed', 'true');
 
-    const fleetNavBtn = page
-      .getByTestId('app-sidebar')
-      .getByRole('button', { name: 'Tüm Otobüsler' });
+    const fleetNavBtn = page.getByTestId('app-sidebar').getByRole('button', { name: 'Otobüsler' });
     await fleetNavBtn.hover();
-    await expect(page.getByRole('tooltip', { name: 'Tüm Otobüsler' })).toBeVisible();
+    await expect(page.getByRole('tooltip', { name: 'Otobüsler' })).toBeVisible();
 
     await fleetNavBtn.click();
+    await expect(page.getByRole('heading', { name: 'Otobüsler' })).toBeVisible();
+    await expect(page.getByRole('columnheader', { name: /Toplam İkmal/ })).toBeVisible();
     const fleetOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth
     );
@@ -1041,115 +1202,119 @@ test.describe('Filo Yakıt Analizi — Genel Bakış, Kabuk, Erişilebilirlik ve
     expect(volumeHeaderAlign).toBe('right');
   });
 
-  test('İstatistik bilmeyen filo yöneticisi yolculuğu: açıklamalı grafikler, algoritma tercümanı, adli rehber ve yönetici sürdürülebilirlik raporu', async ({
+  test('Hibrit 3 sekmeli arayüz: Genel Bakış (iklim/klima metni yok), Otobüsler (Tümü/CNG/Motorin, Liste/Kartlar, İncele) ve Veri Merkezi', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await registerMockApiRoutes(page);
     await page.goto('/');
 
-    // 1) Genel Bakış: Grafik üstü okuma rehberi ve grafik altı senkronize risk açıklaması
+    // 1) Sol menüde tam 3 modüler başlık görünür; doğal/klima metinleri bulunmaz
+    const sidebar = page.getByTestId('app-sidebar');
+    await expect(sidebar.getByRole('button', { name: 'Genel Bakış' })).toBeVisible();
+    await expect(sidebar.getByRole('button', { name: 'Otobüsler' })).toBeVisible();
+    await expect(sidebar.getByRole('button', { name: 'Veri Merkezi ve Denetim' })).toBeVisible();
+
     await expect(page.getByTestId('chart-reading-guide')).toContainText('Normal Aralık:');
     await expect(page.getByTestId('chart-synced-explanation')).toContainText(
       'Sınır Aşımı: Ani Tüketim (+%53)'
     );
 
-    // Öncelikli kayıtlarda jargonsuz "Ne oldu / Neden riskli" karşılaştırması yer almalı
     const prio501Text = await page.getByTestId('priority-record-item-501').innerText();
     expect(prio501Text).toContain('38,4 m³');
     expect(prio501Text).toContain('58,6 m³');
     expect(prio501Text).not.toMatch(/SPC|EWMA|CUSUM|Shewhart/i);
 
-    // 2) Anomali Çalışma Alanı -> Araç Detaylı İncele (CNG & Motorin)
-    await page.getByTestId('overview-priority-cta').click();
-    await page.getByTestId('anomaly-bus-inspect-101').click();
+    const overviewText = await page.locator('main').innerText();
+    expect(overviewText).not.toMatch(/Doğal Neden Olabilir|klima|kalorifer/i);
 
-    await expect(page.getByText('Algoritma Tercümanı ve 5 Kontrol Sonucu')).toBeVisible();
-    await expect(page.getByText('Tek Seferde Aşırı Tüketim (Sınır Aşımı)')).toBeVisible();
-    await expect(
-      page.getByRole('button', { name: 'Tüketim ve Sınır Aşımı (m³/100 km)' })
-    ).toBeVisible();
-
-    // Biriken Fazla Yakıt (CUSUM sade sekmesi) geçişi
-    await page.getByRole('button', { name: 'Biriken Fazla Yakıt Testi (Kalıcı Artış)' }).click();
-    await expect(page.getByTestId('chart-reading-guide')).toContainText(
-      'Kalıcı Artış Sınırı (4,5)'
-    );
-
-    // Motorin aracında gündüz kısa süreli (3,4 saat <= 6 saat) alımın kırmızı risk olarak yakalanması
-    await page.getByRole('button', { name: /Motorin · Mercedes-Benz Filosu/i }).click();
-    await page.getByTestId('anomaly-bus-inspect-202').click();
-    await expect(
-      page.getByRole('button', { name: 'Dolum Aralığı — Kısa Süreli Alım Kontrolü (Saat)' })
-    ).toBeVisible();
-    await expect(page.getByTestId('chart-synced-explanation')).toContainText(
-      'Kısa Süreli Alım (3,4 sa)'
-    );
-
-    // 3) Adli Denetim & İstasyon: Sade Benford okuma rehberi
-    await page
-      .getByTestId('app-sidebar')
-      .getByRole('button', { name: 'Adli Denetim & İstasyon' })
-      .click();
-    await expect(
-      page.getByText('Bu Grafik Nasıl Yorumlanır? (Fiş Rakam Doğallık Kontrolü):')
-    ).toBeVisible();
-
-    // 4) Yönetici Karar & Sürdürülebilirlik Raporu (CO₂e, Atölye/Pompa Ayrımı, Kronik Emsal, Depo Zarfı)
-    await page
-      .getByTestId('app-sidebar')
-      .getByRole('button', { name: 'Yönetici & Ek Analiz Raporu' })
-      .click();
-
-    await expect(page.getByTestId('executive-report-view')).toBeVisible();
-    await expect(page.getByTestId('exec-carbon-card')).toContainText('1,78 ton CO₂e');
-    await expect(page.getByTestId('exec-passenger-card')).toContainText('35,1 m³ / 57,0 L');
-    await expect(page.getByTestId('exec-chronic-peers-card')).toContainText('+%21 emsal üstü');
-    await expect(page.getByTestId('exec-tank-envelope-card')).toContainText(
-      '60 dk İçi Çift Fiş Aşımı'
-    );
-    await expect(page.getByTestId('exec-seasonal-section')).toContainText('2026-08');
-
-    // Birim filtreleme ve aktif sekme kontrast kontrolü (Açık temada >= 4.5:1)
-    const workshopTab = page.getByRole('button', { name: 'Atölye Bakım (1)' });
-    await workshopTab.click();
-    await expect(page.getByTestId('exec-attribution-section')).toContainText(
-      'Atölye Mekanik Bakım Adayı'
-    );
-
-    const activeTabContrast = await workshopTab.evaluate((el) => {
-      function parseRgb(c: string): [number, number, number] {
-        const m = c.match(/(\d+(\.\d+)?)/g);
-        if (!m || m.length < 3) return [0, 0, 0];
-        return [Number(m[0]), Number(m[1]), Number(m[2])];
-      }
-      function lum([r, g, b]: [number, number, number]): number {
-        const conv = (v: number): number => {
-          const s = v / 255;
-          return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
-        };
-        return 0.2126 * conv(r) + 0.7152 * conv(g) + 0.0722 * conv(b);
-      }
-      const st = getComputedStyle(el);
-      const l1 = lum(parseRgb(st.color));
-      const l2 = lum(parseRgb(st.backgroundColor));
-      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
-    });
-    expect(activeTabContrast).toBeGreaterThanOrEqual(4.5);
+    await expect(page.getByTestId('overview-print-pdf-btn')).toBeVisible();
 
     const defaultArtifactDir =
       'C:/Users/musta/.gemini/antigravity/brain/4db176fd-8228-48bc-8e7d-2815926496fe';
     const screenshotDir =
       process.env.UI_SCREENSHOT_DIR ??
       (fs.existsSync(defaultArtifactDir) ? defaultArtifactDir : undefined);
+
+    // Öncelikli kayıtları incele -> Otobüsler ekranına İnceleme Önerisi filtresiyle gider ve aktif filtre çipini gösterir
+    await page.getByTestId('overview-priority-cta').click();
+    await expect(page.getByRole('heading', { name: 'Otobüsler' })).toBeVisible();
+    await expect(page.getByTestId('fleet-active-filters')).toContainText('İnceleme Önerisi');
+    await page.getByTestId('fleet-clear-filters-btn').click();
+    await expect(page.getByTestId('fleet-active-filters')).toHaveCount(0);
+
+    // 2) Otobüsler -> Tümü / CNG / Motorin sekmeleri + Liste / Kartlar görünüm geçişi
+    await page.getByTestId('fleet-fuel-cng').click();
+    await expect(page.getByText('42 BLD 104')).toBeVisible();
+    await expect(page.getByText('42 BLD 318')).toHaveCount(0);
+
+    await page.getByTestId('fleet-fuel-diesel').click();
+    await expect(page.getByText('42 BLD 318')).toBeVisible();
+    await expect(page.getByText('42 BLD 104')).toHaveCount(0);
+
+    // Risk rehberi açılır/kapanır ("Nasıl belirleniyor?")
+    await page.getByTestId('risk-guide-toggle').click();
+    await expect(page.getByTestId('risk-guide-panel')).toBeVisible();
+    await expect(page.getByTestId('risk-guide-panel')).toContainText('Önleyici İzleme');
+    await page.getByTestId('risk-guide-toggle').click();
+    await expect(page.getByTestId('risk-guide-panel')).toHaveCount(0);
+
+    await page.getByTestId('fleet-fuel-all').click();
+    await page.getByTestId('fleet-layout-grid').click();
+    await expect(page.getByTestId('fleet-cards-grid')).toBeVisible();
+    await expect(page.getByTestId('fleet-card-101')).toBeVisible();
+    await expect(page.getByTestId('fleet-card-101')).toHaveAttribute('data-risk', 'risky');
+    await expect(page.getByTestId('fleet-card-202')).toBeVisible();
+    await expect(page.getByTestId('fleet-card-202')).toHaveAttribute('data-risk', 'safe');
+
     if (screenshotDir) {
       await page.screenshot({
-        path: `${screenshotDir}/executive-report-light-1440x900.png`,
+        path: `${screenshotDir}/fleet-cards-light-1440x900.png`,
         fullPage: false,
+        animations: 'disabled',
       });
     }
 
-    // 1440×900, 1280×720 ve 1100×700 çözünürlüklerde Yönetici Raporunda da yatay taşma olmamalı
+    // 3) İncele butonuyla araç analiz kartı çekmecesi açılır, sade teşhis ve grafik görünür, klima metni yoktur
+    await page.getByTestId('fleet-inspect-btn-101').click();
+    const drawer = page.getByTestId('fleet-dossier-drawer');
+    await expect(drawer).toBeVisible();
+    await expect(drawer).toContainText('42 BLD 104');
+    await expect(drawer.getByTestId('dossier-plain-verdict')).toBeVisible();
+    await expect(drawer.getByTestId('dossier-plain-verdict')).toContainText(
+      'Neden İnceleme Öneriliyor?'
+    );
+    await expect(drawer).toContainText('Çoklu Algoritma Analiz Özeti');
+    await expect(drawer).toContainText('CNG İstatistiksel Süreç Kontrolü');
+    expect(await drawer.innerText()).not.toMatch(/Olası Doğal|klima|kalorifer/i);
+
+    if (screenshotDir) {
+      await page.screenshot({
+        path: `${screenshotDir}/fleet-dossier-light-1440x900.png`,
+        fullPage: false,
+        animations: 'disabled',
+      });
+    }
+
+    await page.keyboard.press('Escape');
+    await expect(drawer).toHaveCount(0);
+
+    // 4) Veri Merkezi ve Denetim: Yerel veri güvencesi, sürükle-bırak alanı ve kalıcı aktarım geçmişi
+    await sidebar.getByRole('button', { name: 'Veri Merkezi ve Denetim' }).click();
+    await expect(page.getByRole('heading', { name: 'Veri Merkezi ve Denetim' })).toBeVisible();
+    await expect(page.getByTestId('local-storage-banner')).toContainText('SQLite (Yerel)');
+    await expect(page.getByTestId('datacenter-dropzone')).toBeVisible();
+    await expect(page.getByTestId('ingestion-batches-table')).toContainText('filo_yakit_2026.xlsx');
+    await expect(page.getByText('Kayıtlı Filo Envanteri (2 Otobüs)')).toBeVisible();
+
+    if (screenshotDir) {
+      await page.screenshot({
+        path: `${screenshotDir}/datacenter-light-1440x900.png`,
+        fullPage: false,
+        animations: 'disabled',
+      });
+    }
+
     for (const vp of [
       { width: 1440, height: 900 },
       { width: 1280, height: 720 },

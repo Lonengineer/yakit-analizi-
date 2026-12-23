@@ -31,12 +31,12 @@ def apply_odometer_monotonicity_filter(
     existing_last_state: dict[str, tuple[float, date]] | None = None,
 ) -> tuple[list[ProcessedCngRow], list[QuarantineEntry]]:
     """
-    Karsan (CNG) kayıtlarını araç bazında kronolojik sıralayarak:
-    1. Sayaç geri gitmelerini (ROLLBACK)
-    2. Sıfır mesafe tekrarlarını (ZERO_DISTANCE)
-    3. 24 saatte fiziksel sınırı aşan sıçramaları (IMPOSSIBLE_JUMP > 1500 km/gün)
-    tespit eder, bozuk sayaçların sonraki temiz okumaları zehirlemesini engeller
-    ve medyan adım büyüklüğü ile tahmini düzeltilmiş km (median_imputed_km) üretir.
+    Karsan / MAN (CNG) kayıtlarını araç bazında kronolojik sıralayarak:
+    1. Eksik sayaçlı (MISSING_ODOMETER) günlerde alınan yakıtı kaybetmeden bir sonraki geçerli sayaca biriktirir.
+    2. Sayaç geri gitmelerini (ROLLBACK), sıfır mesafe tekrarlarını (ZERO_DISTANCE) ve
+       24 saatte fiziksel sınırı aşan sıçramaları (IMPOSSIBLE_JUMP > 1500 km/gün) izole eder.
+    3. Fiziksel tüketim sınırları dışındaki oranları (IMPOSSIBLE_CONSUMPTION) yakıt arızası yerine
+       'Sayaç / Kayıt Tutarsızlığı' olarak ayırır.
     """
     prior_state = existing_last_state or {}
     by_plate: dict[str, list[tuple[int, CngRawRowSchema, dict[str, Any]]]] = defaultdict(list)
@@ -50,21 +50,84 @@ def apply_odometer_monotonicity_filter(
         # Tarih + kaynak satır sırasına göre deterministik sıralama
         items_sorted = sorted(items, key=lambda x: (x[1].refuel_date, x[0]))
 
-        # Aracın tipik ikmal adımını bulmak için ön-tarama (yalnızca makul pozitif farklar)
-        raw_kms = np.array([x[1].odometer_km for x in items_sorted], dtype=np.float64)
-        diffs = np.diff(raw_kms)
+        # Aracın tipik ikmal adımını ve referans tüketimini bulmak için ön-tarama
+        valid_kms = np.array(
+            [
+                float(x[1].odometer_km)
+                for x in items_sorted
+                if x[1].odometer_km is not None and x[1].odometer_km > 0
+            ],
+            dtype=np.float64,
+        )
+        diffs = np.diff(valid_kms) if valid_kms.size >= 2 else np.array([], dtype=np.float64)
         plausible_diffs = diffs[(diffs > 10.0) & (diffs <= max_daily_km_limit)]
         median_step = float(np.median(plausible_diffs)) if plausible_diffs.size > 0 else 280.0
 
+        plausible_rates: list[float] = []
+        scan_km: float | None = None
+        for _, sc, _ in items_sorted:
+            if sc.odometer_km is None or sc.odometer_km <= 0:
+                continue
+            if scan_km is not None:
+                d_scan = sc.odometer_km - scan_km
+                if 20.0 <= d_scan <= max_daily_km_limit:
+                    rate_scan = (sc.volume_m3 / d_scan) * 100.0
+                    if 25.0 <= rate_scan <= 300.0:
+                        plausible_rates.append(rate_scan)
+            if scan_km is None or sc.odometer_km > scan_km:
+                scan_km = sc.odometer_km
+        ref_median_rate = float(np.median(plausible_rates)) if plausible_rates else 105.0
+        upper_phys_rate = max(260.0, 2.5 * ref_median_rate)
+        lower_phys_rate = 25.0
+
         last_km: float | None = None
         last_date: date | None = None
+        pending_volume_m3 = 0.0
+        pending_missing_km_days = 0
         if plate in prior_state:
             last_km, last_date = prior_state[plate]
 
         for row_idx, schema, extra in items_sorted:
+            if schema.odometer_km is None or schema.odometer_km <= 0:
+                pending_volume_m3 += schema.volume_m3
+                pending_missing_km_days += 1
+                warnings.append(
+                    QuarantineEntry(
+                        row_index=row_idx,
+                        plate_hint=plate,
+                        raw_row={
+                            "plate_number": plate,
+                            "refuel_date": schema.refuel_date.isoformat(),
+                            "volume_m3": schema.volume_m3,
+                            "odometer_km": None,
+                        },
+                        error_code="ODOMETER_MISSING_CUMULATIVE",
+                        severity=QuarantineSeverity.ISOLATED_WARNING,
+                        error_message_tr=(
+                            f"Sayaç KM bilgisi boş ancak {schema.volume_m3:.2f} m³ yakıt alımı korundu; "
+                            "sonraki geçerli kilometre okumasında birikimli tüketim hesabına katılacak."
+                        ),
+                    )
+                )
+                processed.append(
+                    ProcessedCngRow(
+                        row_index=row_idx,
+                        schema=schema,
+                        extra_attrs=extra,
+                        prev_valid_odometer_km=last_km,
+                        delta_km=None,
+                        consumption_m3_per_100km=None,
+                        odometer_status=OdometerStatus.MISSING_ODOMETER,
+                        median_imputed_km=None,
+                    )
+                )
+                continue
+
             if last_km is None or last_date is None:
                 last_km = schema.odometer_km
                 last_date = schema.refuel_date
+                pending_volume_m3 = 0.0
+                pending_missing_km_days = 0
                 processed.append(
                     ProcessedCngRow(
                         row_index=row_idx,
@@ -189,12 +252,7 @@ def apply_odometer_monotonicity_filter(
                 )
                 continue
 
-            # Sayısal koşullandırma (numerical conditioning) koruması:
-            # Sabit m³ veya tüketim tavanı KULLANILMAZ (gerçek yüksek tüketimleri gizlememek için).
-            # Yalnızca kat edilen mesafe aracın kendi tipik adımının %5'inden (veya 5 km'den) küçükse
-            # tam sayı sayaç yuvarlama hatası (%20-%100 payda belirsizliği) nedeniyle oran tanımsızlaşır.
             min_conditioned_km = min(15.0, max(3.0, 0.05 * median_step))
-            raw_consumption = (schema.volume_m3 / delta) * 100.0
             if delta < min_conditioned_km:
                 warnings.append(
                     QuarantineEntry(
@@ -230,6 +288,58 @@ def apply_odometer_monotonicity_filter(
                 )
                 last_km = schema.odometer_km
                 last_date = schema.refuel_date
+                pending_volume_m3 = 0.0
+                pending_missing_km_days = 0
+                continue
+
+            effective_volume = schema.volume_m3 + pending_volume_m3
+            raw_consumption = (effective_volume / delta) * 100.0
+            cumulative_note = (
+                f" ({pending_missing_km_days} eksik KM gününün +{pending_volume_m3:.1f} m³ yakıtı dahil)"
+                if pending_missing_km_days > 0
+                else ""
+            )
+
+            if raw_consumption > upper_phys_rate or raw_consumption < lower_phys_rate:
+                warnings.append(
+                    QuarantineEntry(
+                        row_index=row_idx,
+                        plate_hint=plate,
+                        raw_row={
+                            "plate_number": plate,
+                            "refuel_date": schema.refuel_date.isoformat(),
+                            "odometer_km": schema.odometer_km,
+                            "prev_valid_km": last_km,
+                            "delta_km": round(delta, 2),
+                            "effective_volume_m3": round(effective_volume, 2),
+                            "implied_m3_per_100km": round(raw_consumption, 1),
+                        },
+                        error_code="ODOMETER_IMPOSSIBLE_CONSUMPTION",
+                        severity=QuarantineSeverity.ISOLATED_WARNING,
+                        error_message_tr=(
+                            f"Sayaç / Kayıt Tutarsızlığı{cumulative_note}: "
+                            f"{delta:.0f} km farkta {effective_volume:.1f} m³ "
+                            f"({raw_consumption:.1f} m³/100 km) fiziksel otobüs sınırı dışında; "
+                            f"yakıt arızası alarmı üretmemek için izole edildi."
+                        ),
+                    )
+                )
+                processed.append(
+                    ProcessedCngRow(
+                        row_index=row_idx,
+                        schema=schema,
+                        extra_attrs=extra,
+                        prev_valid_odometer_km=last_km,
+                        delta_km=round(delta, 2),
+                        consumption_m3_per_100km=None,
+                        odometer_status=OdometerStatus.IMPOSSIBLE_CONSUMPTION,
+                        median_imputed_km=None,
+                    )
+                )
+                last_km = schema.odometer_km
+                last_date = schema.refuel_date
+                pending_volume_m3 = 0.0
+                pending_missing_km_days = 0
                 continue
 
             consumption = round(raw_consumption, 3)
@@ -247,5 +357,7 @@ def apply_odometer_monotonicity_filter(
             )
             last_km = schema.odometer_km
             last_date = schema.refuel_date
+            pending_volume_m3 = 0.0
+            pending_missing_km_days = 0
 
     return processed, warnings

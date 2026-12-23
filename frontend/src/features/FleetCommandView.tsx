@@ -1,82 +1,182 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import {
   Activity,
-  AlertTriangle,
   ArrowUpRight,
   Bus,
   CheckCircle2,
-  CloudSun,
+  ChevronDown,
+  ChevronUp,
   Eye,
   Flame,
   Gauge,
+  HelpCircle,
   Info,
   LayoutGrid,
-  LayoutList,
-  MapPin,
+  List,
   Printer,
   Route,
   Search,
   ShieldAlert,
-  Sparkles,
   Users,
-  Wrench,
   X,
 } from 'lucide-react';
+import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { apiClient } from '../api/client';
 import type { FleetCommandVehicle, FuelType } from '../api/types';
-import { MicroMetricBar } from '../components/ChartTooltips';
-import { DossierSkeleton } from '../components/MotionPrimitives';
+import { AnnotatedCngChart, AnnotatedDieselChart } from '../components/AnnotatedCharts';
 import { VirtualDataTable } from '../components/VirtualDataTable';
 import { printVehicleInspectionSheet } from '../lib/exportUtils';
 import {
-  buildEnvironmentalContextTR,
+  BUS_STATUS_GUIDE_TR,
   CNG_DETECTORS,
   DIESEL_DETECTORS,
+  buildBusPlainReasonLineTR,
   formatNumberTR,
+  getBusPlainTagsTR,
   humanizeInspectionReasonTR,
 } from '../lib/formatters';
 import { useTheme } from '../lib/ThemeContext';
 import { useTimeFilter } from '../lib/TimeFilterContext';
 
 interface FleetCommandViewProps {
-  onOpenAnomalyForFuel: (fuel: FuelType, vehicleId?: number) => void;
-  onOpenDataCenter: () => void;
+  initialFuelFilter?: 'ALL' | FuelType;
+  initialStatusFilter?: StatusFilter;
   initialDossierVehicleId?: number | null;
   focusKey?: number;
+  onOpenAnomalyForFuel?: (fuel: FuelType, vehicleId?: number) => void;
+  onOpenDataCenter: () => void;
 }
 
 type StatusFilter = 'ALL' | 'INSPECTION_RECOMMENDED' | 'WATCHLIST' | 'NORMAL';
-type SortKey = 'RISK' | 'VOLUME' | 'EFFICIENCY' | 'PASSENGERS' | 'PLATE';
+type SortKey = 'RISK' | 'VOLUME' | 'EFFICIENCY' | 'PLATE';
+
+function MicroMetricBar({
+  value,
+  max,
+  colorCss,
+}: {
+  value: number;
+  max: number;
+  colorCss: string;
+}): React.ReactElement {
+  const pct = max > 0 ? Math.min(100, Math.max(6, (value / max) * 100)) : 8;
+  return (
+    <div className="w-20 h-1.5 rounded-full bg-[var(--bg-muted)] overflow-hidden ml-auto mt-1">
+      <div
+        className="h-full rounded-full transition-all"
+        style={{ width: `${pct}%`, backgroundColor: colorCss }}
+      />
+    </div>
+  );
+}
+
+function statusMetaTR(status: FleetCommandVehicle['inspection_status']): {
+  label: string;
+  badgeClass: string;
+  barColor: string;
+  isRisky: boolean;
+} {
+  if (status === 'INSPECTION_RECOMMENDED') {
+    return {
+      label: 'İnceleme Önerisi',
+      badgeClass: 'badge-critical',
+      barColor: 'var(--status-critical)',
+      isRisky: true,
+    };
+  }
+  if (status === 'WATCHLIST') {
+    return {
+      label: 'Önleyici İzleme',
+      badgeClass: 'badge-bus-safe',
+      barColor: 'var(--bus-safe-accent)',
+      isRisky: false,
+    };
+  }
+  return {
+    label: 'Normal Seyir',
+    badgeClass: 'badge-bus-safe',
+    barColor: 'var(--bus-safe-accent)',
+    isRisky: false,
+  };
+}
 
 export function FleetCommandView({
-  onOpenAnomalyForFuel,
-  onOpenDataCenter,
+  initialFuelFilter = 'ALL',
+  initialStatusFilter = 'ALL',
   initialDossierVehicleId = null,
   focusKey = 0,
+  onOpenDataCenter,
 }: FleetCommandViewProps): React.ReactElement {
+  const { timeWindow, activeRangeLabelTR } = useTimeFilter();
   const { chartPalette } = useTheme();
+
   const [search, setSearch] = useState('');
-  const [fuelFilter, setFuelFilter] = useState<'ALL' | FuelType>('ALL');
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
+  const [fuelFilter, setFuelFilter] = useState<'ALL' | FuelType>(initialFuelFilter);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>(initialStatusFilter);
   const [garageFilter, setGarageFilter] = useState<string>('ALL');
   const [sortKey, setSortKey] = useState<SortKey>('RISK');
-  const [layoutMode, setLayoutMode] = useState<'table' | 'grid'>('table');
+  const [layoutMode, setLayoutMode] = useState<'table' | 'grid'>(() => {
+    if (typeof window === 'undefined') return 'table';
+    try {
+      return window.localStorage.getItem('fuel_fleet_layout_mode') === 'grid' ? 'grid' : 'table';
+    } catch {
+      return 'table';
+    }
+  });
+  const [visibleCardCount, setVisibleCardCount] = useState<number>(60);
   const [selectedVehicleId, setSelectedVehicleId] = useState<number | null>(
     initialDossierVehicleId
   );
-  const [dossierTab, setDossierTab] = useState<'overview' | 'operations' | 'refuels'>('overview');
+  const [dossierTab, setDossierTab] = useState<'overview' | 'refuels' | 'operations'>('overview');
+  const [cngChartMode, setCngChartMode] = useState<'consumption' | 'cusum'>('consumption');
+  const [dieselChartMode, setDieselChartMode] = useState<'volume' | 'interval'>('volume');
+  const [riskGuideOpen, setRiskGuideOpen] = useState(false);
+  const [techDetailsOpen, setTechDetailsOpen] = useState(false);
 
   useEffect(() => {
-    if (initialDossierVehicleId !== null) {
+    setFuelFilter(initialFuelFilter);
+  }, [initialFuelFilter, focusKey]);
+
+  useEffect(() => {
+    setStatusFilter(initialStatusFilter);
+  }, [initialStatusFilter, focusKey]);
+
+  useEffect(() => {
+    setVisibleCardCount(60);
+  }, [fuelFilter, statusFilter, garageFilter, search, sortKey]);
+
+  const handleChangeLayoutMode = (mode: 'table' | 'grid'): void => {
+    setLayoutMode(mode);
+    try {
+      window.localStorage.setItem('fuel_fleet_layout_mode', mode);
+    } catch {
+      // depolama hatalarını yok say
+    }
+  };
+
+  useEffect(() => {
+    if (initialDossierVehicleId) {
       setSelectedVehicleId(initialDossierVehicleId);
       setDossierTab('overview');
     }
   }, [initialDossierVehicleId, focusKey]);
 
-  const { timeWindow, activeRangeLabelTR } = useTimeFilter();
+  useEffect(() => {
+    setTechDetailsOpen(false);
+  }, [selectedVehicleId]);
+
+  useEffect(() => {
+    if (!selectedVehicleId) return;
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        setSelectedVehicleId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedVehicleId]);
 
   const commandQuery = useQuery({
     queryKey: ['fleet-command-center', timeWindow.startDate ?? 'ALL', timeWindow.endDate ?? 'ALL'],
@@ -94,39 +194,52 @@ export function FleetCommandView({
     enabled: selectedVehicleId !== null,
   });
 
-  useEffect(() => {
-    if (selectedVehicleId === null) return;
-    const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') setSelectedVehicleId(null);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedVehicleId]);
-
   const cmd = commandQuery.data;
   const allItems = useMemo(() => cmd?.items ?? [], [cmd]);
+
+  const selectedVehicleFuel = useMemo<FuelType | null>(() => {
+    if (dossierQuery.data?.vehicle?.fuel_type) return dossierQuery.data.vehicle.fuel_type;
+    if (selectedVehicleId === null) return null;
+    return allItems.find((v) => v.vehicle_id === selectedVehicleId)?.fuel_type ?? null;
+  }, [dossierQuery.data, selectedVehicleId, allItems]);
+
+  const cngSeriesQuery = useQuery({
+    queryKey: [
+      'fleet-cng-series',
+      selectedVehicleId,
+      timeWindow.startDate ?? 'ALL',
+      timeWindow.endDate ?? 'ALL',
+    ],
+    queryFn: () => apiClient.getCngSpcSeries(selectedVehicleId!, timeWindow),
+    enabled: selectedVehicleId !== null && selectedVehicleFuel === 'CNG',
+  });
+
+  const dieselSeriesQuery = useQuery({
+    queryKey: [
+      'fleet-diesel-series',
+      selectedVehicleId,
+      timeWindow.startDate ?? 'ALL',
+      timeWindow.endDate ?? 'ALL',
+    ],
+    queryFn: () => apiClient.getDieselTimelineSeries(selectedVehicleId!, timeWindow),
+    enabled: selectedVehicleId !== null && selectedVehicleFuel === 'DIESEL',
+  });
 
   const fleetMaxMetrics = useMemo(() => {
     let maxCngVol = 1;
     let maxDieselVol = 1;
     let maxCngEff = 1;
-    let maxDieselEff = 1;
-    let maxPass = 1;
     for (const it of allItems) {
       if (it.fuel_type === 'CNG') {
         if (it.total_fuel_volume > maxCngVol) maxCngVol = it.total_fuel_volume;
         if ((it.fuel_per_100km_operational ?? 0) > maxCngEff) {
           maxCngEff = it.fuel_per_100km_operational ?? 1;
         }
-      } else {
-        if (it.total_fuel_volume > maxDieselVol) maxDieselVol = it.total_fuel_volume;
-        if ((it.fuel_per_100km_operational ?? 0) > maxDieselEff) {
-          maxDieselEff = it.fuel_per_100km_operational ?? 1;
-        }
+      } else if (it.total_fuel_volume > maxDieselVol) {
+        maxDieselVol = it.total_fuel_volume;
       }
-      if (it.est_passengers_9m > maxPass) maxPass = it.est_passengers_9m;
     }
-    return { maxCngVol, maxDieselVol, maxCngEff, maxDieselEff, maxPass };
+    return { maxCngVol, maxDieselVol, maxCngEff };
   }, [allItems]);
 
   const filteredItems = useMemo(() => {
@@ -137,7 +250,7 @@ export function FleetCommandView({
       if (garageFilter !== 'ALL' && item.current_garage !== garageFilter) return false;
       if (q) {
         const hay =
-          `${item.plate_number} ${item.brand} ${item.model} ${item.current_garage} ${item.stations_visited} ${item.route_codes_csv}`.toUpperCase();
+          `${item.plate_number} ${item.brand} ${item.model} ${item.current_garage} ${item.stations_visited}`.toUpperCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -154,7 +267,6 @@ export function FleetCommandView({
       if (sortKey === 'EFFICIENCY') {
         return (b.fuel_per_100km_operational ?? 0) - (a.fuel_per_100km_operational ?? 0);
       }
-      if (sortKey === 'PASSENGERS') return b.est_passengers_9m - a.est_passengers_9m;
       if (sortKey === 'PLATE') return a.plate_number.localeCompare(b.plate_number, 'tr');
       const sp = (statusPrio[b.inspection_status] ?? 0) - (statusPrio[a.inspection_status] ?? 0);
       if (sp !== 0) return sp;
@@ -169,28 +281,16 @@ export function FleetCommandView({
     () => [
       {
         accessorKey: 'plate_number',
-        header: 'Plaka & Araç Kimliği',
+        header: 'Plaka ve Araç',
         cell: (info) => {
           const r = info.row.original;
           return (
-            <div className="flex items-center gap-2.5">
-              <div
-                className={`w-1.5 h-8 rounded-full shrink-0 ${
-                  r.inspection_status === 'INSPECTION_RECOMMENDED'
-                    ? 'bg-rose-500'
-                    : r.inspection_status === 'WATCHLIST'
-                      ? 'bg-amber-400'
-                      : 'bg-emerald-500/70'
-                }`}
-              />
-              <div>
-                <div className="font-mono font-extrabold text-white text-xs tracking-wide">
-                  {r.plate_number}
-                </div>
-                <div className="text-[11px] text-slate-400">
-                  {r.brand} · {r.model}
-                  {r.manufacture_year ? ` (${r.manufacture_year})` : ''}
-                </div>
+            <div>
+              <div className="font-mono font-bold text-[var(--text-primary)] text-xs tracking-wide">
+                {r.plate_number}
+              </div>
+              <div className="text-[11px] text-[var(--text-muted)]">
+                {r.brand} · {r.model}
               </div>
             </div>
           );
@@ -198,23 +298,21 @@ export function FleetCommandView({
       },
       {
         accessorKey: 'fuel_type',
-        header: 'Yakıt & Garaj',
+        header: 'Yakıt ve Garaj',
         cell: (info) => {
           const r = info.row.original;
           const isCng = r.fuel_type === 'CNG';
           return (
             <div className="space-y-0.5">
               <span
-                className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full border ${
-                  isCng
-                    ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
-                    : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full ${
+                  isCng ? 'badge-cng' : 'badge-diesel'
                 }`}
               >
                 {isCng ? <Gauge className="w-3 h-3" /> : <Flame className="w-3 h-3" />}
                 {isCng ? 'CNG' : 'Motorin'}
               </span>
-              <div className="text-[11px] text-slate-400 truncate max-w-[140px]">
+              <div className="text-[11px] text-[var(--text-muted)] truncate max-w-[140px]">
                 {r.current_garage}
               </div>
             </div>
@@ -230,14 +328,14 @@ export function FleetCommandView({
           const isCng = r.fuel_type === 'CNG';
           return (
             <div className="text-right">
-              <div className="font-mono font-bold text-white text-xs">
+              <div className="font-mono font-bold text-[var(--text-primary)] text-xs">
                 {formatNumberTR(r.total_fuel_volume, 1)} {r.fuel_unit}
               </div>
-              <div className="text-[11px] text-slate-400">{r.tx_count} dolum kaydı</div>
+              <div className="text-[11px] text-[var(--text-muted)]">{r.tx_count} dolum fişi</div>
               <MicroMetricBar
                 value={r.total_fuel_volume}
                 max={isCng ? fleetMaxMetrics.maxCngVol : fleetMaxMetrics.maxDieselVol}
-                tone={isCng ? 'cyan' : 'amber'}
+                colorCss={isCng ? 'var(--series-cng)' : 'var(--series-diesel)'}
               />
             </div>
           );
@@ -254,21 +352,25 @@ export function FleetCommandView({
             <div className="text-right">
               {isCng && r.fuel_per_100km_operational !== null ? (
                 <>
-                  <div className="font-mono font-semibold text-slate-100 text-xs">
+                  <div className="font-mono font-semibold text-[var(--text-primary)] text-xs">
                     {formatNumberTR(r.fuel_per_100km_operational, 1)} m³/100km
                   </div>
                   <MicroMetricBar
                     value={r.fuel_per_100km_operational}
                     max={fleetMaxMetrics.maxCngEff}
-                    tone={r.inspection_status === 'INSPECTION_RECOMMENDED' ? 'rose' : 'emerald'}
+                    colorCss={
+                      r.inspection_status === 'INSPECTION_RECOMMENDED'
+                        ? 'var(--status-critical)'
+                        : 'var(--bus-safe-accent)'
+                    }
                   />
                 </>
               ) : (
-                <div className="font-mono text-slate-300 text-xs">
+                <div className="font-mono text-[var(--text-secondary)] text-xs">
                   Ort. Δt: {formatNumberTR(r.avg_primary_metric, 1)} sa
                 </div>
               )}
-              <div className="text-[11px] text-slate-400 font-mono mt-0.5">
+              <div className="text-[11px] text-[var(--text-muted)] font-mono mt-0.5">
                 {r.latest_odometer_km
                   ? `${Math.round(r.latest_odometer_km).toLocaleString('tr-TR')} km`
                   : r.stations_visited || 'Sayaçsız'}
@@ -279,38 +381,45 @@ export function FleetCommandView({
       },
       {
         accessorKey: 'consensus_score_pct',
-        header: 'Sağlık & Risk Durumu',
+        header: 'Risk Durumu',
         cell: (info) => {
           const r = info.row.original;
-          const isRec = r.inspection_status === 'INSPECTION_RECOMMENDED';
-          const isWatch = r.inspection_status === 'WATCHLIST';
+          const st = statusMetaTR(r.inspection_status);
+          const tags = getBusPlainTagsTR(r.distinct_algorithms, 2);
+          const subtext =
+            r.inspection_status === 'NORMAL'
+              ? 'Olağan yakıt seyri'
+              : tags.length > 0
+                ? `${tags.join(' · ')}${
+                    r.excess_fuel > 0
+                      ? ` · +${formatNumberTR(r.excess_fuel, 0)} ${r.fuel_unit}`
+                      : ''
+                  }`
+                : buildBusPlainReasonLineTR(r);
           return (
-            <div className="space-y-1 min-w-[145px]">
+            <div className="space-y-0.5 min-w-[160px]">
               <div className="flex items-center justify-between gap-2">
-                <span
-                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                    isRec
-                      ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
-                      : isWatch
-                        ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                        : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                  }`}
-                >
-                  {isRec ? 'İnceleme Önerisi' : isWatch ? 'Önleyici İzleme' : 'Normal Seyir'}
+                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${st.badgeClass}`}>
+                  {st.label}
                 </span>
-                {r.consensus_score_pct > 0 && (
-                  <span className="font-mono text-[11px] font-bold text-slate-300">
-                    %{formatNumberTR(r.consensus_score_pct, 0)}
-                  </span>
-                )}
+                <span className="font-mono text-[11px] font-bold text-[var(--text-secondary)]">
+                  %{formatNumberTR(r.consensus_score_pct, 0)}
+                </span>
               </div>
-              <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+              <div className="w-full h-1 rounded-full bg-[var(--bg-muted)] overflow-hidden">
                 <div
-                  className={`h-full rounded-full ${
-                    isRec ? 'bg-rose-500' : isWatch ? 'bg-amber-400' : 'bg-emerald-500'
-                  }`}
-                  style={{ width: `${Math.max(8, r.consensus_score_pct || 8)}%` }}
+                  className="h-full rounded-full"
+                  style={{
+                    width: `${Math.max(8, r.consensus_score_pct || 8)}%`,
+                    backgroundColor: st.barColor,
+                  }}
                 />
+              </div>
+              <div
+                title={subtext}
+                className="text-[10px] text-[var(--text-secondary)] truncate max-w-[230px]"
+              >
+                {subtext}
               </div>
             </div>
           );
@@ -318,7 +427,7 @@ export function FleetCommandView({
       },
       {
         id: 'inspect_action',
-        header: '360° Araç İnceleme',
+        header: 'Analiz',
         cell: (info) => {
           const r = info.row.original;
           return (
@@ -330,10 +439,10 @@ export function FleetCommandView({
                 setSelectedVehicleId(r.vehicle_id);
                 setDossierTab('overview');
               }}
-              className="btn-glass-inspect"
+              className="btn-secondary"
             >
-              <Eye className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Detaylı İncele</span>
+              <Eye className="w-3.5 h-3.5 text-[var(--accent-ink)]" />
+              <span>İncele</span>
             </button>
           );
         },
@@ -347,190 +456,295 @@ export function FleetCommandView({
   const activeDetectors = activeBus?.fuel_type === 'CNG' ? CNG_DETECTORS : DIESEL_DETECTORS;
 
   return (
-    <div className="space-y-6">
-      {/* Üst Komuta Başlığı */}
+    <div className="space-y-5">
+      {/* Üst Başlık */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400 tracking-wide uppercase">
-            <Sparkles className="w-3.5 h-3.5" /> Birleşik Filo Komuta Merkezi
-          </span>
-          <h2 className="text-2xl font-bold text-white tracking-tight mt-1">
-            Tüm Otobüsler & 360° Dijital Araç Karneleri
-          </h2>
-          <p className="text-sm text-slate-400 mt-1">
-            Her otobüsün yakıt tüketimi, sayaç/sefer geçmişi ve 5 algoritmalı sağlık karnesini tek
-            tıkla detaylı inceleyin
+          <h1 className="text-xl font-bold text-[var(--text-primary)] tracking-tight">Otobüsler</h1>
+          <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+            Tüm otobüsleri, CNG ve Motorin gruplarını liste ya da kart düzeninde görüntüleyin; tek
+            tıkla araç analiz kartını açın.
           </p>
         </div>
 
-        <button type="button" onClick={onOpenDataCenter} className="btn-glass-inspect">
-          <span>Yeni Excel / Sefer Verisi Senkronize Et</span>
-          <ArrowUpRight className="w-4 h-4" />
+        <button type="button" onClick={onOpenDataCenter} className="btn-secondary">
+          <span>Veri Merkezi ve Denetim</span>
+          <ArrowUpRight className="w-3.5 h-3.5" />
         </button>
       </div>
 
-      {/* 4 Liquid Glass Özet KPI Kartı */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="card-interactive rounded-[22px] bg-slate-900/90 border border-slate-800 p-5">
-          <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Kayıtlı Toplam Otobüs</span>
-            <Bus className="w-4 h-4 text-emerald-400" />
+      {/* 3 Kompakt Özet Kartı */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="surface-card p-4">
+          <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
+            <span>Aktif Filo Dağılımı</span>
+            <Bus className="w-4 h-4 text-[var(--accent-ink)]" />
           </div>
-          <div className="text-3xl font-extrabold text-white mt-2 tabular-nums">
-            {(cmd?.total_vehicles ?? 0).toLocaleString('tr-TR')}
+          <div className="text-2xl font-extrabold text-[var(--text-primary)] mt-1.5 tabular-nums">
+            {(cmd?.total_vehicles ?? 0).toLocaleString('tr-TR')} Otobüs
           </div>
-          <div className="mt-3 space-y-1.5">
-            <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden flex">
+          <div className="mt-2.5 space-y-1.5">
+            <div className="w-full h-1.5 rounded-full bg-[var(--bg-muted)] overflow-hidden flex">
               <div
-                className="bg-cyan-500 h-full"
                 style={{
+                  backgroundColor: 'var(--series-cng)',
                   width: `${
                     cmd && cmd.total_vehicles > 0
                       ? (cmd.cng_vehicles / cmd.total_vehicles) * 100
                       : 50
                   }%`,
                 }}
+                className="h-full"
               />
-              <div className="bg-amber-500 h-full flex-1" />
+              <div style={{ backgroundColor: 'var(--series-diesel)' }} className="h-full flex-1" />
             </div>
-            <div className="flex items-center justify-between text-[11px] text-slate-400">
-              <span className="text-cyan-300 font-semibold">{cmd?.cng_vehicles ?? 0} CNG</span>
-              <span className="text-amber-300 font-semibold">
+            <div className="flex items-center justify-between text-[11px] font-semibold">
+              <span className="text-[var(--series-cng)]">{cmd?.cng_vehicles ?? 0} CNG</span>
+              <span className="text-[var(--series-diesel)]">
                 {cmd?.diesel_vehicles ?? 0} Motorin
               </span>
             </div>
           </div>
         </div>
 
-        <div className="card-interactive rounded-[22px] bg-slate-900/90 border border-slate-800 p-5">
-          <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Filo Sağlık Sınıflandırması</span>
-            <Activity className="w-4 h-4 text-rose-400" />
+        <div className="surface-card p-4">
+          <div className="flex items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
+            <span className="inline-flex items-center gap-1.5">
+              <Activity className="w-3.5 h-3.5 text-[var(--status-critical)]" />
+              <span>Araç Risk Sınıflandırması</span>
+            </span>
+            <button
+              type="button"
+              data-testid="risk-guide-toggle"
+              aria-expanded={riskGuideOpen}
+              onClick={() => setRiskGuideOpen((v) => !v)}
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--accent-ink)] hover:underline"
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+              <span>Nasıl belirleniyor?</span>
+            </button>
           </div>
           <div className="mt-2.5 grid grid-cols-3 gap-2 text-center">
             <button
               type="button"
+              title="Son 14 günde birden fazla kontrolün uyardığı veya tekrarlayan fazla yakıt / olağan dışı dolum görülen otobüsler"
               onClick={() =>
                 setStatusFilter((s) =>
                   s === 'INSPECTION_RECOMMENDED' ? 'ALL' : 'INSPECTION_RECOMMENDED'
                 )
               }
-              className="rounded-[14px] bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 py-2 px-1 transition"
+              className={`rounded-lg p-2 transition border ${
+                statusFilter === 'INSPECTION_RECOMMENDED'
+                  ? 'badge-critical'
+                  : 'surface-subtle hover:border-[var(--status-critical-border)]'
+              }`}
             >
-              <div className="text-lg font-extrabold text-rose-300 tabular-nums">
+              <div className="text-lg font-extrabold text-[var(--status-critical-fg)] tabular-nums">
                 {cmd?.inspection_recommended_count ?? 0}
               </div>
-              <div className="text-[10px] text-rose-200/80 font-medium">İnceleme</div>
+              <div className="text-[10px] font-semibold text-[var(--text-secondary)]">İnceleme</div>
             </button>
             <button
               type="button"
+              title="Tekil veya eski tarihli sınırlı sapma görülen, acil servis gerektirmeyen takip listesi"
               onClick={() => setStatusFilter((s) => (s === 'WATCHLIST' ? 'ALL' : 'WATCHLIST'))}
-              className="rounded-[14px] bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 py-2 px-1 transition"
+              className={`rounded-lg p-2 transition border ${
+                statusFilter === 'WATCHLIST'
+                  ? 'badge-bus-safe'
+                  : 'surface-subtle hover:border-[var(--bus-safe-border)]'
+              }`}
             >
-              <div className="text-lg font-extrabold text-amber-300 tabular-nums">
+              <div className="text-lg font-extrabold text-[var(--bus-safe-fg)] tabular-nums">
                 {cmd?.watchlist_count ?? 0}
               </div>
-              <div className="text-[10px] text-amber-200/80 font-medium">İzlemede</div>
+              <div className="text-[10px] font-semibold text-[var(--text-secondary)]">İzlemede</div>
             </button>
             <button
               type="button"
+              title="Yakıt tüketimi ve dolum düzeni kendi geçmişi ve filo ile uyumlu otobüsler"
               onClick={() => setStatusFilter((s) => (s === 'NORMAL' ? 'ALL' : 'NORMAL'))}
-              className="rounded-[14px] bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 py-2 px-1 transition"
+              className={`rounded-lg p-2 transition border ${
+                statusFilter === 'NORMAL'
+                  ? 'badge-bus-safe'
+                  : 'surface-subtle hover:border-[var(--bus-safe-border)]'
+              }`}
             >
-              <div className="text-lg font-extrabold text-emerald-300 tabular-nums">
+              <div className="text-lg font-extrabold text-[var(--bus-safe-fg)] tabular-nums">
                 {cmd?.normal_count ?? 0}
               </div>
-              <div className="text-[10px] text-emerald-200/80 font-medium">Normal</div>
+              <div className="text-[10px] font-semibold text-[var(--text-secondary)]">Normal</div>
             </button>
           </div>
         </div>
 
-        <div className="card-interactive rounded-[22px] bg-slate-900/90 border border-slate-800 p-5">
-          <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Kümülatif İkmal Hacmi</span>
-            <Flame className="w-4 h-4 text-amber-400" />
+        <div className="surface-card p-4 flex flex-col justify-between">
+          <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
+            <span>Toplam Yakıt Hacmi</span>
+            <Flame className="w-4 h-4 text-[var(--series-diesel)]" />
           </div>
-          <div className="mt-2 space-y-1">
+          <div className="mt-2 space-y-1.5">
             <div className="flex items-baseline justify-between">
-              <span className="text-xs text-slate-400">CNG Doğalgaz:</span>
-              <span className="font-mono text-base font-extrabold text-cyan-300">
+              <span className="text-xs text-[var(--text-secondary)]">CNG:</span>
+              <span className="font-mono text-sm font-bold text-[var(--series-cng)]">
                 {formatNumberTR(cmd?.total_cng_volume_m3 ?? 0, 0)} m³
               </span>
             </div>
             <div className="flex items-baseline justify-between">
-              <span className="text-xs text-slate-400">Motorin (Dizel):</span>
-              <span className="font-mono text-base font-extrabold text-amber-300">
+              <span className="text-xs text-[var(--text-secondary)]">Motorin:</span>
+              <span className="font-mono text-sm font-bold text-[var(--series-diesel)]">
                 {formatNumberTR(cmd?.total_diesel_volume_liters ?? 0, 0)} L
               </span>
             </div>
           </div>
-          <div className="mt-2.5 pt-2 border-t border-slate-800/70 text-[11px] text-slate-400">
-            {cmd?.garages.length ?? 0} aktif garaj / bölge merkezi
-          </div>
-        </div>
-
-        <div className="card-interactive rounded-[22px] bg-slate-900/90 border border-slate-800 p-5">
-          <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Operasyonel Sefer & Yolcu</span>
-            <Users className="w-4 h-4 text-indigo-400" />
-          </div>
-          <div className="text-2xl font-extrabold text-white mt-2 tabular-nums">
-            {(cmd?.total_est_passengers_9m ?? 0) > 0
-              ? `${((cmd?.total_est_passengers_9m ?? 0) / 1_000_000).toLocaleString('tr-TR', {
-                  maximumFractionDigits: 2,
-                })} Milyon`
-              : 'Sefer Bekleniyor'}
-          </div>
-          <div className="mt-3 pt-2.5 border-t border-slate-800/70 flex items-center justify-between text-[11px] text-slate-400">
-            <span>9 Aylık Yolcu Hacmi</span>
-            <span className="font-mono text-slate-300">
-              {formatNumberTR(cmd?.total_est_km_9m ?? 0, 0)} km
-            </span>
+          <div className="mt-2 pt-2 border-t border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)]">
+            {cmd?.garages.length ?? 0} garaj · {filteredItems.length} otobüs gösteriliyor
           </div>
         </div>
       </div>
 
-      {/* Filtre, Arama, Sıralama ve Görünüm Çubuğu */}
-      <div className="rounded-[22px] border border-slate-800 bg-slate-900/80 p-4 flex flex-wrap items-center justify-between gap-3">
+      {/* Açılır Risk & Durum Rehberi ("Nasıl belirleniyor?") */}
+      {riskGuideOpen && (
+        <div
+          data-testid="risk-guide-panel"
+          className="surface-card p-4 space-y-3 border border-[var(--border-default)]"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-bold text-[var(--text-primary)]">
+              <Info className="w-4 h-4 text-[var(--accent-ink)] shrink-0" />
+              <span>Otobüs Risk Durumları ve Kriterleri Nasıl Belirlenir?</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setRiskGuideOpen(false)}
+              className="text-[11px] font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)] inline-flex items-center gap-1"
+            >
+              <span>Kapat</span>
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {BUS_STATUS_GUIDE_TR.map((item) => (
+              <div
+                key={item.status}
+                className={`rounded-lg p-3 border space-y-1.5 ${
+                  item.isRisky
+                    ? 'border-[var(--status-critical-border)] bg-[var(--bus-risky-bg)]'
+                    : 'border-[var(--bus-safe-border)] bg-[var(--bus-safe-bg)]'
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      item.isRisky ? 'bg-[var(--status-critical)]' : 'bg-[var(--bus-safe-accent)]'
+                    }`}
+                  />
+                  <span
+                    className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
+                      item.isRisky ? 'badge-critical' : 'badge-bus-safe'
+                    }`}
+                  >
+                    {item.title}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[var(--text-primary)] leading-relaxed">
+                  {item.summaryTR}
+                </p>
+                <p className="text-[11px] text-[var(--text-secondary)] font-medium leading-relaxed">
+                  {item.actionHintTR}
+                </p>
+              </div>
+            ))}
+          </div>
+
+          <div className="surface-subtle p-3 rounded-lg space-y-2">
+            <div className="text-[11px] font-bold text-[var(--text-primary)]">
+              Otobüsler Neye Göre Riskli Sayılır?
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px] text-[var(--text-secondary)] leading-relaxed">
+              <div>
+                <strong className="text-[var(--series-cng)]">CNG (Sayaçlı): </strong>
+                Kendi geçmişine göre ani tüketim sıçraması (yarım dolum/basınç dengeleme filtreli),
+                filo mevsim dalgasından arındırılmış kademeli/kalıcı artış, aynı model emsallere
+                göre kronik fazla tüketim ve mesafe–yakıt uyumsuzluğu saptandığında uyarır.
+              </div>
+              <div>
+                <strong className="text-[var(--series-diesel)]">Motorin (Pompa Saatli): </strong>
+                Aracın kendi fiziksel depo kapasitesini aşan tekil/ardışık dolum, normal seferde
+                depo bitmeden (&lt; 6 saat) peş peşe yüksek alım, aracın kendi geçmişine göre
+                sıklaşan çekiş hızı ve gece (00:00–05:00) doğrulama sinyali değerlendirilir.{' '}
+                <span className="italic">
+                  (Başka otobüsün tek dolum litresiyle kıyaslama yapılmaz.)
+                </span>
+              </div>
+            </div>
+            <div className="pt-1.5 border-t border-[var(--border-subtle)] text-[10px] text-[var(--text-muted)]">
+              <strong>Şeffaflık Notu:</strong> Analiz eldeki yakıt hacmi, tarih-saat, araç modeli
+              ve (CNG&apos;de) kilometre sayacına dayanır; motorinde kilometre ve hat/yokuş verisi
+              olmadığı için L/100 km verimliliği hesaplanmaz.
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Filtre, Yakıt Tipi Sekmeleri ve Liste/Kartlar Geçiş Çubuğu */}
+      <div className="surface-card p-3.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[260px]">
-          <div className="relative flex-1 min-w-[220px] max-w-sm">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+          <div className="relative flex-1 min-w-[200px] max-w-xs">
+            <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-2.5" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Plaka, marka, garaj, istasyon veya HAT_001 ara..."
-              className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
+              placeholder="Plaka, marka, model veya garaj ara..."
+              className="w-full control-input pl-9 pr-3 py-1.5 text-xs focus:outline-none"
             />
           </div>
 
-          <div className="inline-flex p-1 rounded-xl bg-slate-950 border border-slate-800">
-            {(['ALL', 'CNG', 'DIESEL'] as const).map((f) => (
-              <button
-                key={f}
-                type="button"
-                onClick={() => setFuelFilter(f)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
-                  fuelFilter === f
-                    ? 'bg-emerald-500 text-slate-950 font-bold shadow-sm'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                {f === 'ALL' ? 'Tüm Yakıtlar' : f === 'CNG' ? 'CNG' : 'Motorin'}
-              </button>
-            ))}
+          {/* Tümü / CNG / Motorin Sekmeleri */}
+          <div
+            role="tablist"
+            aria-label="Otobüs yakıt tipi filtresi"
+            className="inline-flex p-1 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-default)]"
+          >
+            {(
+              [
+                { key: 'ALL', label: 'Tümü', testId: 'fleet-fuel-all' },
+                { key: 'CNG', label: 'CNG', testId: 'fleet-fuel-cng' },
+                { key: 'DIESEL', label: 'Motorin', testId: 'fleet-fuel-diesel' },
+              ] as const
+            ).map((tab) => {
+              const active = fuelFilter === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-testid={tab.testId}
+                  onClick={() => setFuelFilter(tab.key)}
+                  className={`px-3 py-1 rounded-md text-xs font-semibold transition ${
+                    active
+                      ? 'bg-[var(--accent-primary)] text-[var(--accent-primary-fg)] shadow-sm'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
           </div>
 
           <select
             aria-label="Durum Filtresi"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
-            className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
+            className="control-input px-2.5 py-1.5 text-xs focus:outline-none"
           >
-            <option value="ALL">Tüm Sağlık Durumları</option>
-            <option value="INSPECTION_RECOMMENDED">⚠️ İnceleme Önerilenler</option>
-            <option value="WATCHLIST">Önleyici İzlemedekiler</option>
-            <option value="NORMAL">✓ Normal Seyirdekiler</option>
+            <option value="ALL">Tüm Durumlar</option>
+            <option value="INSPECTION_RECOMMENDED">İnceleme Önerisi</option>
+            <option value="WATCHLIST">Önleyici İzleme</option>
+            <option value="NORMAL">Normal Seyir</option>
           </select>
 
           {(cmd?.garages.length ?? 0) > 1 && (
@@ -538,7 +752,7 @@ export function FleetCommandView({
               aria-label="Garaj Filtresi"
               value={garageFilter}
               onChange={(e) => setGarageFilter(e.target.value)}
-              className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
+              className="control-input px-2.5 py-1.5 text-xs focus:outline-none"
             >
               <option value="ALL">Tüm Garajlar ({cmd?.garages.length})</option>
               {cmd?.garages.map((g) => (
@@ -555,236 +769,334 @@ export function FleetCommandView({
             aria-label="Sıralama Ölçütü"
             value={sortKey}
             onChange={(e) => setSortKey(e.target.value as SortKey)}
-            className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-400"
+            className="control-input px-2.5 py-1.5 text-xs focus:outline-none"
           >
-            <option value="RISK">Sırala: Risk & Anomali Öncelikli</option>
-            <option value="VOLUME">Sırala: Toplam Yakıt (Yüksek → Düşük)</option>
-            <option value="EFFICIENCY">Sırala: 100km Birim Tüketim</option>
-            <option value="PASSENGERS">Sırala: Taşınan Yolcu Sayısı</option>
-            <option value="PLATE">Sırala: Plaka (A → Z)</option>
+            <option value="RISK">Sırala: Risk Öncelikli</option>
+            <option value="VOLUME">Sırala: Toplam Yakıt</option>
+            <option value="EFFICIENCY">Sırala: Birim Tüketim</option>
+            <option value="PLATE">Sırala: Plaka (A-Z)</option>
           </select>
 
-          <div className="inline-flex p-1 rounded-xl bg-slate-950 border border-slate-800">
+          {/* Liste ↔ Kartlar Görünüm Seçici */}
+          <div
+            role="group"
+            aria-label="Görünüm şekli"
+            className="inline-flex p-1 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-default)]"
+          >
             <button
               type="button"
-              onClick={() => setLayoutMode('table')}
-              title="Liste / Tablo Görünümü"
-              className={`p-1.5 rounded-lg transition ${
+              data-testid="fleet-layout-table"
+              aria-pressed={layoutMode === 'table'}
+              onClick={() => handleChangeLayoutMode('table')}
+              className={`px-2.5 py-1 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition ${
                 layoutMode === 'table'
-                  ? 'bg-emerald-500 text-slate-950'
-                  : 'text-slate-400 hover:text-white'
+                  ? 'bg-[var(--accent-primary)] text-[var(--accent-primary-fg)] shadow-sm'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
-              <LayoutList className="w-4 h-4" />
+              <List className="w-3.5 h-3.5" />
+              <span>Liste</span>
             </button>
             <button
               type="button"
-              onClick={() => setLayoutMode('grid')}
-              title="Modern Kart Izgarası"
-              className={`p-1.5 rounded-lg transition ${
+              data-testid="fleet-layout-grid"
+              aria-pressed={layoutMode === 'grid'}
+              onClick={() => handleChangeLayoutMode('grid')}
+              className={`px-2.5 py-1 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition ${
                 layoutMode === 'grid'
-                  ? 'bg-emerald-500 text-slate-950'
-                  : 'text-slate-400 hover:text-white'
+                  ? 'bg-[var(--accent-primary)] text-[var(--accent-primary-fg)] shadow-sm'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
-              <LayoutGrid className="w-4 h-4" />
+              <LayoutGrid className="w-3.5 h-3.5" />
+              <span>Kartlar</span>
             </button>
           </div>
         </div>
       </div>
 
-      {/* Ana Filo Görünümü */}
-      {allItems.length === 0 && !commandQuery.isLoading ? (
-        <div className="rounded-[22px] border border-slate-800 bg-slate-900/60 p-12 text-center space-y-4">
-          <Bus className="w-10 h-10 text-slate-500 mx-auto" />
-          <div className="space-y-1">
-            <h3 className="text-base font-bold text-white">Henüz Filo Verisi Yüklenmedi</h3>
-            <p className="text-xs text-slate-400 max-w-md mx-auto">
-              Yüklediğiniz Excel çalışma kitaplarını veya örnek filoyu içeri aktardığınızda tüm
-              otobüsler burada listelenir.
-            </p>
+      {/* Aktif Filtre Özeti ve Tek Tıkla Sıfırlama */}
+      {(statusFilter !== 'ALL' || garageFilter !== 'ALL' || search.trim() !== '') && (
+        <div
+          data-testid="fleet-active-filters"
+          className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-lg surface-subtle text-xs"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[var(--text-muted)] font-medium">Aktif Filtre:</span>
+            {statusFilter !== 'ALL' && (
+              <button
+                type="button"
+                onClick={() => setStatusFilter('ALL')}
+                className="badge-critical px-2 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1"
+              >
+                <span>
+                  {statusFilter === 'INSPECTION_RECOMMENDED'
+                    ? 'İnceleme Önerisi'
+                    : statusFilter === 'WATCHLIST'
+                      ? 'Önleyici İzleme'
+                      : 'Normal Seyir'}
+                </span>
+                <X className="w-3 h-3" />
+              </button>
+            )}
+            {garageFilter !== 'ALL' && (
+              <button
+                type="button"
+                onClick={() => setGarageFilter('ALL')}
+                className="surface-card px-2 py-0.5 rounded-full text-[11px] font-semibold text-[var(--text-primary)] inline-flex items-center gap-1"
+              >
+                <span>Garaj: {garageFilter}</span>
+                <X className="w-3 h-3" />
+              </button>
+            )}
+            {search.trim() !== '' && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                className="surface-card px-2 py-0.5 rounded-full text-[11px] font-semibold text-[var(--text-primary)] inline-flex items-center gap-1"
+              >
+                <span>Arama: &ldquo;{search.trim()}&rdquo;</span>
+                <X className="w-3 h-3" />
+              </button>
+            )}
           </div>
           <button
             type="button"
-            onClick={onOpenDataCenter}
-            className="px-5 py-2.5 rounded-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold transition"
+            data-testid="fleet-clear-filters-btn"
+            onClick={() => {
+              setStatusFilter('ALL');
+              setGarageFilter('ALL');
+              setSearch('');
+            }}
+            className="text-[11px] font-semibold text-[var(--accent-ink)] hover:underline"
           >
-            Filo & Veri Aktarım Merkezine Git →
+            Filtreleri Temizle
           </button>
         </div>
-      ) : layoutMode === 'table' ? (
+      )}
+
+      {/* Görünüm 1: Liste Tablosu (Riskli = Kırmızı vurgu, Diğerleri = Sakin Mavi vurgu) */}
+      {layoutMode === 'table' && (
         <VirtualDataTable
           data={filteredItems}
           columns={columns}
           heightPx={540}
-          rowHeightPx={56}
-          exportFileName="filo_otobus_listesi.csv"
+          rowHeightPx={64}
+          exportFileName={`otobusler_${fuelFilter.toLowerCase()}.csv`}
+          emptyMessage="Seçili kriterlere uyan otobüs bulunamadı."
+          selectedRowPredicate={(row) => row.vehicle_id === selectedVehicleId}
+          rowClassName={(row) =>
+            row.inspection_status === 'INSPECTION_RECOMMENDED' ? 'bus-row-risky' : 'bus-row-safe'
+          }
           onRowClick={(row) => {
             setSelectedVehicleId(row.vehicle_id);
             setDossierTab('overview');
           }}
-          selectedRowPredicate={(row) => row.vehicle_id === selectedVehicleId}
-          emptyMessage="Arama veya filtre kriterlerinize uyan otobüs bulunamadı."
         />
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {filteredItems.map((bus) => {
-            const isRec = bus.inspection_status === 'INSPECTION_RECOMMENDED';
-            const isWatch = bus.inspection_status === 'WATCHLIST';
+      )}
+
+      {/* Görünüm 2: Kartlar Izgarası (Riskli = Kırmızı kart, Diğerleri = Mavi kart) */}
+      {layoutMode === 'grid' && (
+        <div
+          data-testid="fleet-cards-grid"
+          className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4"
+        >
+          {filteredItems.slice(0, visibleCardCount).map((bus) => {
+            const st = statusMetaTR(bus.inspection_status);
             const isCng = bus.fuel_type === 'CNG';
             return (
               <div
                 key={bus.vehicle_id}
+                data-testid={`fleet-card-${bus.vehicle_id}`}
+                data-risk={st.isRisky ? 'risky' : 'safe'}
                 onClick={() => {
                   setSelectedVehicleId(bus.vehicle_id);
                   setDossierTab('overview');
                 }}
-                className={`card-interactive cursor-pointer group rounded-[22px] border p-5 flex flex-col justify-between gap-4 ${
-                  isRec
-                    ? 'border-rose-500/35 bg-slate-900/90'
-                    : isWatch
-                      ? 'border-amber-500/30 bg-slate-900/90'
-                      : 'border-slate-800 bg-slate-900/80'
-                }`}
+                className={`${
+                  st.isRisky ? 'bus-card-risky' : 'bus-card-safe'
+                } p-4 flex flex-col justify-between space-y-3 cursor-pointer hover:brightness-[0.98] transition`}
               >
                 <div className="space-y-3">
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <div className="font-mono text-base font-extrabold text-white">
-                        {bus.plate_number}
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-bold text-base text-[var(--text-primary)]">
+                          {bus.plate_number}
+                        </span>
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                            isCng ? 'badge-cng' : 'badge-diesel'
+                          }`}
+                        >
+                          {isCng ? 'CNG' : 'Motorin'}
+                        </span>
                       </div>
-                      <div className="text-[11px] text-slate-400">
-                        {bus.brand} · {bus.model}
-                        {bus.manufacture_year ? ` · ${bus.manufacture_year}` : ''}
+                      <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                        {bus.brand} · {bus.model} · {bus.current_garage}
                       </div>
                     </div>
+
                     <span
-                      className={`text-[10px] font-bold px-2.5 py-1 rounded-full border ${
-                        isRec
-                          ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
-                          : isWatch
-                            ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                            : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                      }`}
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${st.badgeClass}`}
                     >
-                      {isRec ? '⚠️ İnceleme' : isWatch ? 'İzlemede' : '✓ Normal'}
+                      {st.label}
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2.5 rounded-[14px] bg-slate-950/70 border border-slate-800/80 p-3 text-xs">
-                    <div>
-                      <span className="text-[10px] text-slate-500 block">Toplam Yakıt</span>
-                      <span
-                        className={`font-mono font-bold ${
-                          isCng ? 'text-cyan-300' : 'text-amber-300'
-                        }`}
-                      >
-                        {formatNumberTR(bus.total_fuel_volume, 0)} {bus.fuel_unit}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-slate-500 block">Verimlilik / Sayaç</span>
-                      <span className="font-mono font-semibold text-slate-200">
+                  <div className="grid grid-cols-3 gap-2 text-xs">
+                    <div className="surface-subtle p-2.5">
+                      <div className="text-[10px] text-[var(--text-muted)]">Birim Ölçüt</div>
+                      <div className="font-mono font-bold text-[var(--text-primary)] mt-0.5">
                         {isCng && bus.fuel_per_100km_operational !== null
-                          ? `${formatNumberTR(bus.fuel_per_100km_operational, 1)} m³/100km`
-                          : bus.latest_odometer_km
-                            ? `${Math.round(bus.latest_odometer_km).toLocaleString('tr-TR')} km`
-                            : `${bus.tx_count} dolum`}
-                      </span>
+                          ? `${formatNumberTR(bus.fuel_per_100km_operational, 1)} m³`
+                          : `${formatNumberTR(bus.avg_primary_metric, 1)} sa`}
+                      </div>
+                    </div>
+
+                    <div className="surface-subtle p-2.5">
+                      <div className="text-[10px] text-[var(--text-muted)]">Toplam İkmal</div>
+                      <div className="font-mono font-bold text-[var(--text-primary)] mt-0.5">
+                        {formatNumberTR(bus.total_fuel_volume, 0)} {bus.fuel_unit}
+                      </div>
+                    </div>
+
+                    <div className="surface-subtle p-2.5">
+                      <div className="text-[10px] text-[var(--text-muted)]">Risk Skoru</div>
+                      <div className="font-mono font-bold text-[var(--text-primary)] mt-0.5">
+                        %{formatNumberTR(bus.consensus_score_pct, 0)}
+                      </div>
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between text-[11px] text-slate-400">
-                    <span className="inline-flex items-center gap-1 truncate">
-                      <MapPin className="w-3 h-3 text-slate-500" /> {bus.current_garage}
-                    </span>
-                    {bus.est_passengers_9m > 0 && (
-                      <span className="font-mono text-slate-300">
-                        {bus.est_passengers_9m.toLocaleString('tr-TR')} yolcu
-                      </span>
-                    )}
+                  <div className="space-y-2">
+                    <div className="w-full h-1.5 rounded-full bg-[var(--bg-muted)] overflow-hidden">
+                      <div
+                        className="h-full rounded-full"
+                        style={{
+                          width: `${Math.max(8, bus.consensus_score_pct || 8)}%`,
+                          backgroundColor: st.barColor,
+                        }}
+                      />
+                    </div>
+                    {bus.inspection_status !== 'NORMAL' &&
+                      getBusPlainTagsTR(bus.distinct_algorithms, 2).length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {getBusPlainTagsTR(bus.distinct_algorithms, 2).map((tag) => (
+                            <span
+                              key={tag}
+                              className={`text-[10px] font-semibold px-2 py-0.5 rounded-md ${
+                                st.isRisky
+                                  ? 'badge-critical'
+                                  : 'surface-subtle text-[var(--bus-safe-fg)] border border-[var(--bus-safe-border)]'
+                              }`}
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    <p className="text-[11px] text-[var(--text-secondary)] line-clamp-2 leading-relaxed">
+                      {buildBusPlainReasonLineTR(bus)}
+                    </p>
                   </div>
                 </div>
 
-                <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs">
-                  <span className="text-slate-400">
-                    Kalite:{' '}
-                    <strong className="text-emerald-400 font-mono">
-                      %{bus.data_quality_score}
-                    </strong>
-                    {bus.anomaly_count > 0 && (
-                      <>
-                        {' '}
-                        · <strong className="text-rose-300">{bus.anomaly_count} sinyal</strong>
-                      </>
-                    )}
+                <div className="pt-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-[var(--text-muted)] font-mono truncate">
+                    {bus.latest_odometer_km
+                      ? `KM: ${Math.round(bus.latest_odometer_km).toLocaleString('tr-TR')}`
+                      : `${bus.tx_count} ikmal fişi`}
                   </span>
-                  <span className="btn-glass-inspect">
-                    <Eye className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>Detaylı İncele</span>
-                  </span>
+                  <button
+                    type="button"
+                    data-testid={`fleet-inspect-btn-${bus.vehicle_id}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedVehicleId(bus.vehicle_id);
+                      setDossierTab('overview');
+                    }}
+                    className="btn-primary text-xs py-1.5 px-3 shrink-0"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>İncele</span>
+                  </button>
                 </div>
               </div>
             );
           })}
+          {filteredItems.length === 0 && (
+            <div className="col-span-full surface-card p-10 text-center text-xs text-[var(--text-muted)]">
+              Seçili kriterlere uyan otobüs bulunamadı.
+            </div>
+          )}
+          {filteredItems.length > visibleCardCount && (
+            <div className="col-span-full flex justify-center pt-2">
+              <button
+                type="button"
+                onClick={() => setVisibleCardCount((c) => c + 60)}
+                className="btn-secondary"
+              >
+                Daha Fazla Göster ({visibleCardCount} / {filteredItems.length})
+              </button>
+            </div>
+          )}
         </div>
       )}
 
-      {/* Sağdan Kayarak Açılan 360° Liquid Glass Dijital Otobüs Karnesi Çekmecesi */}
+      {/* Detaylı Analiz Kartı Çekmecesi ("İncele") */}
       {selectedVehicleId !== null && (
         <div
-          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex justify-end animate-backdrop-in"
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex justify-end animate-backdrop-in"
           onClick={() => setSelectedVehicleId(null)}
         >
           <div
-            className="w-full max-w-3xl bg-[#090e1a] border-l border-slate-800 h-full overflow-y-auto p-6 space-y-6 shadow-2xl animate-drawer-right"
+            data-testid="fleet-dossier-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Araç Detaylı Analiz Kartı"
+            className="w-full max-w-4xl bg-[var(--bg-surface)] border-l border-[var(--border-default)] h-full overflow-y-auto p-6 space-y-5 animate-drawer-right"
             onClick={(e) => e.stopPropagation()}
           >
-            {dossierQuery.isLoading || !activeBus ? (
-              <DossierSkeleton />
-            ) : (
+            {dossierQuery.isLoading && (
+              <div className="p-12 text-center text-sm text-[var(--text-muted)]">
+                Otobüsün detaylı analiz verileri hazırlanıyor...
+              </div>
+            )}
+
+            {activeBus && dossier && (
               <>
-                <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-800 pb-4">
+                {/* Çekmece Üst Başlığı */}
+                <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--border-default)] pb-4">
                   <div className="space-y-1.5">
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <span className="font-mono text-2xl font-extrabold text-white">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-2xl font-extrabold text-[var(--text-primary)]">
                         {activeBus.plate_number}
                       </span>
                       <span
-                        className={`text-xs font-bold px-2.5 py-0.5 rounded-full border ${
-                          activeBus.fuel_type === 'CNG'
-                            ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
-                            : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                        className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${
+                          activeBus.fuel_type === 'CNG' ? 'badge-cng' : 'badge-diesel'
                         }`}
                       >
-                        {activeBus.fuel_type === 'CNG' ? 'CNG Doğalgaz' : 'Motorin'}
+                        {activeBus.fuel_type === 'CNG' ? 'CNG' : 'Motorin'}
                       </span>
                       <span
-                        className={`text-xs font-bold px-2.5 py-0.5 rounded-full border ${
-                          activeBus.inspection_status === 'INSPECTION_RECOMMENDED'
-                            ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
-                            : activeBus.inspection_status === 'WATCHLIST'
-                              ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                              : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                        className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${
+                          statusMetaTR(activeBus.inspection_status).badgeClass
                         }`}
                       >
-                        {activeBus.inspection_status === 'INSPECTION_RECOMMENDED'
-                          ? '⚠️ İnceleme Önerisi'
-                          : activeBus.inspection_status === 'WATCHLIST'
-                            ? 'Önleyici İzleme'
-                            : '✓ Normal Seyir'}
+                        {statusMetaTR(activeBus.inspection_status).label}
                       </span>
                     </div>
-                    <p className="text-xs text-slate-400">
+                    <p className="text-xs text-[var(--text-muted)]">
                       {activeBus.brand} · {activeBus.model}
                       {activeBus.manufacture_year
                         ? ` · ${activeBus.manufacture_year} Model (${activeBus.vehicle_age} Yaş)`
                         : ''}{' '}
                       · Garaj:{' '}
-                      <strong className="text-slate-200">{activeBus.current_garage}</strong>
-                      {activeBus.passenger_capacity
-                        ? ` · Kapasite: ${activeBus.passenger_capacity} Yolcu`
-                        : ''}
+                      <strong className="text-[var(--text-primary)]">
+                        {activeBus.current_garage}
+                      </strong>
                     </p>
                   </div>
 
@@ -793,29 +1105,16 @@ export function FleetCommandView({
                       type="button"
                       data-testid="print-dossier-btn"
                       onClick={() => printVehicleInspectionSheet(dossier, activeRangeLabelTR)}
-                      className="btn-glass-inspect"
+                      className="btn-secondary"
                     >
-                      <Printer className="w-3.5 h-3.5 text-emerald-400" />
+                      <Printer className="w-3.5 h-3.5 text-[var(--accent-ink)]" />
                       <span>Denetim Fişi Yazdır</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const ft = activeBus.fuel_type;
-                        const vid = activeBus.vehicle_id;
-                        setSelectedVehicleId(null);
-                        onOpenAnomalyForFuel(ft, vid);
-                      }}
-                      className="btn-glass-inspect"
-                    >
-                      <Eye className="w-3.5 h-3.5 text-indigo-400" />
-                      <span>Anomalileri Detaylı İncele</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setSelectedVehicleId(null)}
                       aria-label="Kapat"
-                      className="p-2 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300"
+                      className="btn-secondary p-2"
                     >
                       <X className="w-4 h-4" />
                     </button>
@@ -824,105 +1123,291 @@ export function FleetCommandView({
 
                 {/* Hızlı Araç Metrik Kartları */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <div className="rounded-[16px] bg-slate-900/90 border border-slate-800 p-3.5">
-                    <div className="text-[11px] text-slate-400">Toplam Yakıt</div>
-                    <div className="text-lg font-extrabold text-white font-mono mt-0.5">
+                  <div className="surface-subtle p-3.5">
+                    <div className="text-[11px] text-[var(--text-muted)]">Toplam Yakıt</div>
+                    <div className="text-lg font-extrabold text-[var(--text-primary)] font-mono mt-0.5">
                       {formatNumberTR(activeBus.total_fuel_volume, 1)} {activeBus.fuel_unit}
                     </div>
-                    <div className="text-[10px] text-slate-500">
+                    <div className="text-[10px] text-[var(--text-muted)]">
                       {activeBus.tx_count} ikmal fişi
                     </div>
                   </div>
-                  <div className="rounded-[16px] bg-slate-900/90 border border-slate-800 p-3.5">
-                    <div className="text-[11px] text-slate-400">
+                  <div className="surface-subtle p-3.5">
+                    <div className="text-[11px] text-[var(--text-muted)]">
                       {activeBus.fuel_type === 'CNG' ? '100 km Tüketim' : 'Ort. Dolum Aralığı'}
                     </div>
-                    <div className="text-lg font-extrabold text-emerald-300 font-mono mt-0.5">
+                    <div className="text-lg font-extrabold text-[var(--accent-ink)] font-mono mt-0.5">
                       {activeBus.fuel_type === 'CNG' &&
                       activeBus.fuel_per_100km_operational !== null
                         ? `${formatNumberTR(activeBus.fuel_per_100km_operational, 1)} m³`
                         : `${formatNumberTR(activeBus.avg_primary_metric, 1)} sa`}
                     </div>
-                    <div className="text-[10px] text-slate-500">
+                    <div className="text-[10px] text-[var(--text-muted)]">
                       {activeBus.latest_odometer_km
                         ? `Son KM: ${Math.round(activeBus.latest_odometer_km).toLocaleString('tr-TR')}`
                         : `İstasyon: ${activeBus.stations_visited}`}
                     </div>
                   </div>
-                  <div className="rounded-[16px] bg-slate-900/90 border border-slate-800 p-3.5">
-                    <div className="text-[11px] text-slate-400">9 Ay Tahmini Yolcu</div>
-                    <div className="text-lg font-extrabold text-indigo-300 font-mono mt-0.5">
-                      {activeBus.est_passengers_9m > 0
-                        ? activeBus.est_passengers_9m.toLocaleString('tr-TR')
-                        : '—'}
+                  <div className="surface-subtle p-3.5">
+                    <div className="text-[11px] text-[var(--text-muted)]">Veri Kalitesi</div>
+                    <div className="text-lg font-extrabold text-[var(--text-primary)] font-mono mt-0.5">
+                      %{formatNumberTR(activeBus.data_quality_score, 1)}
                     </div>
-                    <div className="text-[10px] text-slate-500">
-                      {activeBus.est_km_9m > 0
-                        ? `${formatNumberTR(activeBus.est_km_9m, 0)} sefer km`
-                        : 'Sefer özeti yok'}
+                    <div className="text-[10px] text-[var(--text-muted)]">
+                      Doğrulanmış satır oranı
                     </div>
                   </div>
-                  <div className="rounded-[16px] bg-slate-900/90 border border-slate-800 p-3.5">
-                    <div className="text-[11px] text-slate-400">Tutarsızlık Puanı</div>
-                    <div className="text-lg font-extrabold text-rose-300 font-mono mt-0.5">
+                  <div className="surface-subtle p-3.5">
+                    <div className="text-[11px] text-[var(--text-muted)]">Risk Skoru</div>
+                    <div className="text-lg font-extrabold text-[var(--status-critical-fg)] font-mono mt-0.5">
                       %{formatNumberTR(activeBus.consensus_score_pct, 0)}
                     </div>
-                    <div className="text-[10px] text-slate-500">
+                    <div className="text-[10px] text-[var(--text-muted)]">
                       Fazla: +{formatNumberTR(activeBus.excess_fuel, 1)} {activeBus.fuel_unit}
                     </div>
                   </div>
                 </div>
 
-                {/* Karne Sekmeleri */}
-                <div className="inline-flex p-1 rounded-xl bg-slate-950 border border-slate-800">
+                {/* Detay Kartı Sekmeleri */}
+                <div className="inline-flex p-1 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-default)]">
                   <button
                     type="button"
                     onClick={() => setDossierTab('overview')}
-                    className={`px-4 py-2 rounded-lg text-xs font-bold transition ${
+                    className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition ${
                       dossierTab === 'overview'
-                        ? 'bg-emerald-500 text-slate-950'
-                        : 'text-slate-400 hover:text-white'
+                        ? 'bg-[var(--accent-primary)] text-[var(--accent-primary-fg)]'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
-                    Aylık Yakıt & Algoritma Karnesi
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDossierTab('operations')}
-                    className={`px-4 py-2 rounded-lg text-xs font-bold transition ${
-                      dossierTab === 'operations'
-                        ? 'bg-emerald-500 text-slate-950'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    Hatlar ({dossier.routes.length}) & Şoförler ({dossier.drivers.length})
+                    Grafik ve Bulgular
                   </button>
                   <button
                     type="button"
                     onClick={() => setDossierTab('refuels')}
-                    className={`px-4 py-2 rounded-lg text-xs font-bold transition ${
+                    className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition ${
                       dossierTab === 'refuels'
-                        ? 'bg-emerald-500 text-slate-950'
-                        : 'text-slate-400 hover:text-white'
+                        ? 'bg-[var(--accent-primary)] text-[var(--accent-primary-fg)]'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     Son İkmaller ({dossier.recent_refuels.length})
                   </button>
+                  {(dossier.routes.length > 0 || dossier.drivers.length > 0) && (
+                    <button
+                      type="button"
+                      onClick={() => setDossierTab('operations')}
+                      className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition ${
+                        dossierTab === 'operations'
+                          ? 'bg-[var(--accent-primary)] text-[var(--accent-primary-fg)]'
+                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      Hatlar ve Şoförler ({dossier.routes.length})
+                    </button>
+                  )}
                 </div>
 
                 {dossierTab === 'overview' && (
                   <div className="space-y-5">
-                    <div className="rounded-[20px] border border-slate-800 bg-slate-900/70 p-5 space-y-3">
-                      <div className="flex items-center justify-between">
-                        <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300">
-                          Aylık Yakıt Tüketim Dağılımı ({activeBus.fuel_unit})
-                        </h4>
-                        <span className="text-xs text-slate-400 font-mono">
-                          İstasyonlar: {activeBus.stations_visited || 'Merkez'}
+                    {/* Herkesin Tek Bakışta Anlayacağı Sade Durum ve Gerekçe Özeti */}
+                    <div
+                      data-testid="dossier-plain-verdict"
+                      className={`rounded-xl p-4 space-y-2.5 ${
+                        activeBus.inspection_status === 'INSPECTION_RECOMMENDED'
+                          ? 'border border-[var(--status-critical-border)] bg-[var(--bus-risky-bg)]'
+                          : activeBus.inspection_status === 'WATCHLIST'
+                            ? 'border border-[var(--bus-safe-border)] bg-[var(--bus-safe-bg)]'
+                            : 'surface-subtle border border-[var(--border-default)]'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          {activeBus.inspection_status === 'INSPECTION_RECOMMENDED' ? (
+                            <ShieldAlert className="w-4 h-4 text-[var(--status-critical-fg)] shrink-0" />
+                          ) : activeBus.inspection_status === 'WATCHLIST' ? (
+                            <Info className="w-4 h-4 text-[var(--bus-safe-fg)] shrink-0" />
+                          ) : (
+                            <CheckCircle2 className="w-4 h-4 text-[var(--accent-ink)] shrink-0" />
+                          )}
+                          <h4 className="text-sm font-bold text-[var(--text-primary)]">
+                            {activeBus.inspection_status === 'INSPECTION_RECOMMENDED'
+                              ? 'Neden İnceleme Öneriliyor?'
+                              : activeBus.inspection_status === 'WATCHLIST'
+                                ? 'Neden Önleyici İzlemede?'
+                                : 'Durum Özeti: Normal Seyir'}
+                          </h4>
+                        </div>
+                        <span
+                          className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full ${
+                            statusMetaTR(activeBus.inspection_status).badgeClass
+                          }`}
+                        >
+                          {statusMetaTR(activeBus.inspection_status).label}
                         </span>
                       </div>
-                      {dossier.monthly_fuel.length > 0 ? (
-                        <div className="h-[210px] w-full">
+
+                      {activeBus.inspection_status === 'WATCHLIST' && (
+                        <p className="text-xs font-medium text-[var(--bus-safe-fg)] leading-relaxed">
+                          Acil servis gerektirmiyor; tekil veya eski bir sapma nedeniyle gelecek
+                          dolumları takip ediliyor.
+                        </p>
+                      )}
+
+                      {getBusPlainTagsTR(activeBus.distinct_algorithms, 3).length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {getBusPlainTagsTR(activeBus.distinct_algorithms, 3).map((tag) => (
+                            <span
+                              key={tag}
+                              className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${
+                                activeBus.inspection_status === 'INSPECTION_RECOMMENDED'
+                                  ? 'badge-critical'
+                                  : 'badge-bus-safe'
+                              }`}
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {dossier.inspection_reasons_tr.length > 0 ? (
+                        <ul className="space-y-1.5">
+                          {dossier.inspection_reasons_tr.map((r, idx) => (
+                            <li
+                              key={idx}
+                              className="text-xs text-[var(--text-primary)] flex items-start gap-2 leading-relaxed"
+                            >
+                              <span
+                                className={`mt-1 w-1.5 h-1.5 rounded-full shrink-0 ${
+                                  activeBus.inspection_status === 'INSPECTION_RECOMMENDED'
+                                    ? 'bg-[var(--status-critical)]'
+                                    : 'bg-[var(--bus-safe-accent)]'
+                                }`}
+                              />
+                              <span>{humanizeInspectionReasonTR(r)}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                          {buildBusPlainReasonLineTR(activeBus)}
+                        </p>
+                      )}
+
+                      <div className="pt-2 border-t border-[var(--border-subtle)] text-xs text-[var(--text-secondary)] flex items-start gap-2 leading-relaxed">
+                        <CheckCircle2 className="w-4 h-4 text-[var(--accent-ink)] shrink-0 mt-0.5" />
+                        <div>
+                          <strong className="text-[var(--text-primary)]">
+                            Önerilen İlk Adım:{' '}
+                          </strong>
+                          {activeBus.recommended_action_tr}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Araç Zaman Serisi Kontrol Grafiği */}
+                    {activeBus.fuel_type === 'CNG' &&
+                    cngSeriesQuery.data &&
+                    cngSeriesQuery.data.points.length > 0 ? (
+                      <div className="surface-card p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)]">
+                              Yakıt Tüketim Grafiği
+                            </h4>
+                            <p className="text-[11px] text-[var(--text-muted)]">
+                              CNG İstatistiksel Süreç Kontrolü (SPC / CUSUM)
+                            </p>
+                          </div>
+                          <div className="inline-flex p-0.5 rounded-md bg-[var(--bg-subtle)] border border-[var(--border-default)]">
+                            <button
+                              type="button"
+                              onClick={() => setCngChartMode('consumption')}
+                              className={`px-2.5 py-1 rounded text-[11px] font-semibold ${
+                                cngChartMode === 'consumption'
+                                  ? 'bg-[var(--accent-primary)] text-[var(--accent-primary-fg)]'
+                                  : 'text-[var(--text-secondary)]'
+                              }`}
+                            >
+                              Tüketim (m³/100km)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setCngChartMode('cusum')}
+                              className={`px-2.5 py-1 rounded text-[11px] font-semibold ${
+                                cngChartMode === 'cusum'
+                                  ? 'bg-[var(--accent-primary)] text-[var(--accent-primary-fg)]'
+                                  : 'text-[var(--text-secondary)]'
+                              }`}
+                            >
+                              CUSUM Kayma
+                            </button>
+                          </div>
+                        </div>
+                        <AnnotatedCngChart
+                          points={cngSeriesQuery.data.points}
+                          baselineMean={cngSeriesQuery.data.baseline_mean}
+                          spcUcl={cngSeriesQuery.data.spc_ucl}
+                          cusumUcl={cngSeriesQuery.data.cusum_ucl}
+                          mode={cngChartMode}
+                        />
+                      </div>
+                    ) : activeBus.fuel_type === 'DIESEL' &&
+                      dieselSeriesQuery.data &&
+                      dieselSeriesQuery.data.points.length > 0 ? (
+                      <div className="surface-card p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)]">
+                              Dolum Hacmi ve Aralığı Grafiği
+                            </h4>
+                            <p className="text-[11px] text-[var(--text-muted)]">
+                              Motorin Dolum Hacmi ve Süre Kontrolü
+                            </p>
+                          </div>
+                          <div className="inline-flex p-0.5 rounded-md bg-[var(--bg-subtle)] border border-[var(--border-default)]">
+                            <button
+                              type="button"
+                              onClick={() => setDieselChartMode('volume')}
+                              className={`px-2.5 py-1 rounded text-[11px] font-semibold ${
+                                dieselChartMode === 'volume'
+                                  ? 'bg-[var(--accent-primary)] text-[var(--accent-primary-fg)]'
+                                  : 'text-[var(--text-secondary)]'
+                              }`}
+                            >
+                              Hacim (L)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDieselChartMode('interval')}
+                              className={`px-2.5 py-1 rounded text-[11px] font-semibold ${
+                                dieselChartMode === 'interval'
+                                  ? 'bg-[var(--accent-primary)] text-[var(--accent-primary-fg)]'
+                                  : 'text-[var(--text-secondary)]'
+                              }`}
+                            >
+                              Dolum Aralığı (sa)
+                            </button>
+                          </div>
+                        </div>
+                        <AnnotatedDieselChart
+                          points={dieselSeriesQuery.data.points}
+                          medianLiters={dieselSeriesQuery.data.median_liters}
+                          minSafeIntervalHours={dieselSeriesQuery.data.min_safe_interval_hours}
+                          mode={dieselChartMode}
+                        />
+                      </div>
+                    ) : dossier.monthly_fuel.length > 0 ? (
+                      <div className="surface-card p-4 space-y-3">
+                        <div className="flex items-center justify-between">
+                          <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                            Aylık Yakıt Tüketim Dağılımı ({activeBus.fuel_unit})
+                          </h4>
+                          <span className="text-xs text-[var(--text-muted)] font-mono">
+                            İstasyonlar: {activeBus.stations_visited || 'Merkez'}
+                          </span>
+                        </div>
+                        <div className="h-[200px] w-full">
                           <ResponsiveContainer width="100%" height="100%">
                             <BarChart data={dossier.monthly_fuel}>
                               <CartesianGrid strokeDasharray="3 3" stroke={chartPalette.grid} />
@@ -937,118 +1422,99 @@ export function FleetCommandView({
                                   backgroundColor: chartPalette.tooltipBg,
                                   borderColor: chartPalette.tooltipBorder,
                                   color: chartPalette.tooltipText,
-                                  borderRadius: '12px',
+                                  borderRadius: '10px',
                                   fontSize: '12px',
                                 }}
                               />
                               <Bar
                                 dataKey="volume"
-                                name={`Toplam (${activeBus.fuel_unit})`}
-                                fill={activeBus.fuel_type === 'CNG' ? '#06b6d4' : '#f59e0b'}
+                                name={`Yakıt (${activeBus.fuel_unit})`}
+                                fill={
+                                  activeBus.fuel_type === 'CNG'
+                                    ? 'var(--series-cng)'
+                                    : 'var(--series-diesel)'
+                                }
                                 radius={[6, 6, 0, 0]}
                               />
                             </BarChart>
                           </ResponsiveContainer>
                         </div>
-                      ) : (
-                        <div className="py-8 text-center text-xs text-slate-500">
-                          Bu araç için henüz aylık yakıt serisi bulunmuyor.
+                      </div>
+                    ) : null}
+
+                    {/* 5 Bağımsız Algoritma Karnesi (Analist Detayı — Varsayılan Kapalı) */}
+                    <div className="surface-card p-4 space-y-3">
+                      <button
+                        type="button"
+                        data-testid="dossier-tech-details-toggle"
+                        aria-expanded={techDetailsOpen}
+                        onClick={() => setTechDetailsOpen((v) => !v)}
+                        className="w-full flex flex-wrap items-center justify-between gap-2 text-left"
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                            Çoklu Algoritma Analiz Özeti
+                          </h4>
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full surface-subtle text-[var(--text-secondary)] border border-[var(--border-default)]">
+                            {activeBus.distinct_algorithms.length}/{activeDetectors.length} kontrol
+                            uyardı · Analist Detayı
+                          </span>
+                        </div>
+                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent-ink)]">
+                          <span>{techDetailsOpen ? 'Gizle' : 'Detayları Aç'}</span>
+                          {techDetailsOpen ? (
+                            <ChevronUp className="w-4 h-4" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4" />
+                          )}
+                        </span>
+                      </button>
+
+                      {techDetailsOpen && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-1">
+                          {activeDetectors.map((det) => {
+                            const hit = activeBus.distinct_algorithms.includes(det.key);
+                            return (
+                              <div
+                                key={det.key}
+                                className={`rounded-lg p-3 border text-xs ${
+                                  hit ? 'badge-critical' : 'surface-subtle'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-bold text-[var(--text-primary)]">
+                                    {det.shortTitle}
+                                  </span>
+                                  {hit ? (
+                                    <ShieldAlert className="w-4 h-4 text-[var(--status-critical)] shrink-0" />
+                                  ) : (
+                                    <CheckCircle2 className="w-4 h-4 text-[var(--status-normal)] shrink-0" />
+                                  )}
+                                </div>
+                                <p className="text-[11px] text-[var(--text-secondary)] mt-1 leading-relaxed">
+                                  {det.subtitle}
+                                </p>
+                              </div>
+                            );
+                          })}
                         </div>
                       )}
-                    </div>
-
-                    <div className="rounded-[20px] border border-slate-800 bg-slate-900/70 p-5 space-y-4">
-                      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2">
-                        <ShieldAlert className="w-4 h-4 text-emerald-400" />
-                        Saha Bulguları & 5 Matematiksel Model Sonucu (Detaylı Teknik Çıktı)
-                      </h4>
-
-                      {dossier.inspection_reasons_tr.length > 0 ? (
-                        <ul className="space-y-1.5 text-xs text-slate-200 pt-0.5">
-                          {dossier.inspection_reasons_tr.map((rsn, idx) => (
-                            <li key={idx} className="flex items-start gap-2">
-                              <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
-                              <span>{humanizeInspectionReasonTR(rsn)}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      ) : (
-                        <div className="flex items-center gap-2 text-xs text-emerald-300">
-                          <CheckCircle2 className="w-4 h-4" /> Seçili dönemde tüm kontroller aracın
-                          olağan tüketim sınırları içinde.
-                        </div>
-                      )}
-
-                      {activeBus.distinct_algorithms.length > 0 &&
-                        (() => {
-                          const envCtx = buildEnvironmentalContextTR(
-                            activeBus.fuel_type,
-                            activeBus.distinct_algorithms
-                          );
-                          return (
-                            <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5 space-y-2 text-xs">
-                              <div className="font-bold text-amber-300 flex items-center gap-1.5">
-                                <CloudSun className="w-3.5 h-3.5" />
-                                Olası Doğal / Çevresel Faktörler ve Veri Kapsamı
-                              </div>
-                              <ul className="list-disc pl-4 space-y-1 text-slate-300 leading-relaxed">
-                                {envCtx.naturalFactors.map((nf, i) => (
-                                  <li key={i}>{nf}</li>
-                                ))}
-                              </ul>
-                              <div className="pt-1.5 border-t border-slate-800/80 text-[11px] text-slate-400 flex items-start gap-1.5">
-                                <Info className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
-                                <span>{envCtx.missingDataCaveat}</span>
-                              </div>
-                            </div>
-                          );
-                        })()}
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                        {activeDetectors.map((det) => {
-                          const hit = activeBus.distinct_algorithms.includes(det.key);
-                          return (
-                            <div
-                              key={det.key}
-                              className={`px-3 py-2 rounded-xl border flex items-center justify-between text-xs ${
-                                hit
-                                  ? 'bg-rose-500/15 border-rose-500/35 text-rose-200'
-                                  : 'bg-slate-950/70 border-slate-800 text-slate-400'
-                              }`}
-                            >
-                              <span className="font-semibold">{det.shortTitle}</span>
-                              <span className="font-mono text-[11px] font-bold">
-                                {hit ? '⚠️ UYARI' : '✓ Temiz'}
-                              </span>
-                            </div>
-                          );
-                        })}
-                      </div>
-
-                      <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 p-3 flex items-start gap-2.5 text-xs text-amber-200">
-                        <Wrench className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                        <div>
-                          <strong className="text-amber-300">Önerilen Saha Kontrolü: </strong>
-                          {activeBus.recommended_action_tr}
-                        </div>
-                      </div>
                     </div>
 
                     {Object.keys(dossier.extra_attributes).length > 0 && (
-                      <div className="rounded-[20px] border border-slate-800 bg-slate-900/70 p-5 space-y-3">
-                        <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300">
-                          Esnek Şema ile Yakalanan Ek Dosya Bilgileri
+                      <div className="surface-card p-4 space-y-3">
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                          Ek Dosya Bilgileri
                         </h4>
                         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                           {Object.entries(dossier.extra_attributes)
                             .slice(0, 9)
                             .map(([k, v]) => (
-                              <div
-                                key={k}
-                                className="rounded-lg bg-slate-950/80 border border-slate-800 px-3 py-2 text-xs"
-                              >
-                                <div className="text-[10px] text-slate-500 truncate">{k}</div>
-                                <div className="font-mono text-slate-200 font-semibold truncate">
+                              <div key={k} className="surface-subtle px-3 py-2 text-xs">
+                                <div className="text-[10px] text-[var(--text-muted)] truncate">
+                                  {k}
+                                </div>
+                                <div className="font-mono text-[var(--text-primary)] font-semibold truncate">
                                   {String(v)}
                                 </div>
                               </div>
@@ -1059,115 +1525,17 @@ export function FleetCommandView({
                   </div>
                 )}
 
-                {dossierTab === 'operations' && (
-                  <div className="space-y-5">
-                    <div className="rounded-[20px] border border-slate-800 bg-slate-900/70 p-5 space-y-3">
-                      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2">
-                        <Route className="w-4 h-4 text-cyan-400" /> Görev Yaptığı Hatlar & Yolcu
-                        Yoğunluğu
-                      </h4>
-                      {dossier.routes.length === 0 ? (
-                        <p className="text-xs text-slate-400">
-                          Bu araç için henüz hat kırılımı yüklenmedi.
-                        </p>
-                      ) : (
-                        <div className="overflow-x-auto">
-                          <table className="w-full text-left text-xs">
-                            <thead className="text-slate-400 border-b border-slate-800">
-                              <tr>
-                                <th className="py-2 pr-3">Hat ID</th>
-                                <th className="py-2 pr-3">Uzunluk</th>
-                                <th className="py-2 pr-3">12 Gün Sefer</th>
-                                <th className="py-2 pr-3">9 Ay Tahmini Yolcu</th>
-                                <th className="py-2 pr-3">9 Ay Tahmini KM</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-800/60">
-                              {dossier.routes.map((rt, i) => (
-                                <tr key={`${rt.route_id}-${i}`} className="text-slate-200">
-                                  <td className="py-2 pr-3 font-mono font-bold text-cyan-300">
-                                    {rt.route_id}{' '}
-                                    {rt.route_no ? (
-                                      <span className="text-slate-500 font-normal">
-                                        ({rt.route_no})
-                                      </span>
-                                    ) : null}
-                                  </td>
-                                  <td className="py-2 pr-3 font-mono">
-                                    {rt.route_length_km
-                                      ? `${formatNumberTR(rt.route_length_km, 1)} km`
-                                      : '—'}
-                                  </td>
-                                  <td className="py-2 pr-3 font-mono">{rt.trips_12d}</td>
-                                  <td className="py-2 pr-3 font-mono font-semibold">
-                                    {rt.est_passengers_9m.toLocaleString('tr-TR')}
-                                  </td>
-                                  <td className="py-2 pr-3 font-mono">
-                                    {formatNumberTR(rt.est_km_9m, 0)} km
-                                  </td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="rounded-[20px] border border-slate-800 bg-slate-900/70 p-5 space-y-3">
-                      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2">
-                        <Users className="w-4 h-4 text-indigo-400" /> Şoför Kullanım Dağılımı
-                      </h4>
-                      {dossier.drivers.length === 0 ? (
-                        <p className="text-xs text-slate-400">
-                          Bu araç için henüz şoför kullanım kaydı bulunmuyor.
-                        </p>
-                      ) : (
-                        <div className="overflow-x-auto max-h-64">
-                          <table className="w-full text-left text-xs">
-                            <thead className="text-slate-400 border-b border-slate-800 sticky top-0 bg-slate-900">
-                              <tr>
-                                <th className="py-2 pr-3">Şoför Kodu</th>
-                                <th className="py-2 pr-3">Sefer</th>
-                                <th className="py-2 pr-3">Taşınan Yolcu</th>
-                                <th className="py-2 pr-3">Sefer KM</th>
-                                <th className="py-2 pr-3">Aktif Gün</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-800/60">
-                              {dossier.drivers.map((dr, i) => (
-                                <tr key={`${dr.driver_code}-${i}`} className="text-slate-200">
-                                  <td className="py-2 pr-3 font-mono font-bold text-indigo-300">
-                                    {dr.driver_code}
-                                  </td>
-                                  <td className="py-2 pr-3 font-mono">{dr.trips_12d}</td>
-                                  <td className="py-2 pr-3 font-mono">
-                                    {dr.passengers_12d.toLocaleString('tr-TR')}
-                                  </td>
-                                  <td className="py-2 pr-3 font-mono">
-                                    {formatNumberTR(dr.trip_km_12d, 1)} km
-                                  </td>
-                                  <td className="py-2 pr-3 font-mono">{dr.active_days} gün</td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-
                 {dossierTab === 'refuels' && (
-                  <div className="rounded-[20px] border border-slate-800 bg-slate-900/70 p-5 space-y-3">
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                  <div className="surface-card p-4 space-y-3">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
                       Son İkmal Hareketleri
                     </h4>
                     {dossier.recent_refuels.length === 0 ? (
-                      <p className="text-xs text-slate-400">İkmal kaydı bulunamadı.</p>
+                      <p className="text-xs text-[var(--text-muted)]">İkmal kaydı bulunamadı.</p>
                     ) : (
                       <div className="overflow-x-auto">
                         <table className="w-full text-left text-xs">
-                          <thead className="text-slate-400 border-b border-slate-800">
+                          <thead className="text-[var(--text-muted)] border-b border-[var(--border-default)]">
                             <tr>
                               <th className="py-2 pr-3">Tarih / Zaman</th>
                               <th className="py-2 pr-3">İstasyon / Garaj</th>
@@ -1176,20 +1544,20 @@ export function FleetCommandView({
                               <th className="py-2 pr-3">Hesaplanan Ölçüt</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-slate-800/60">
+                          <tbody className="divide-y divide-[var(--border-subtle)]">
                             {dossier.recent_refuels.map((tx) => (
-                              <tr key={tx.tx_id} className="text-slate-200">
+                              <tr key={tx.tx_id} className="text-[var(--text-primary)]">
                                 <td className="py-2 pr-3 font-mono">{tx.timestamp_label}</td>
                                 <td className="py-2 pr-3">{tx.location_name}</td>
-                                <td className="py-2 pr-3 font-mono font-bold text-white">
+                                <td className="py-2 pr-3 font-mono font-bold">
                                   {formatNumberTR(tx.volume, 1)} {tx.unit}
                                 </td>
-                                <td className="py-2 pr-3 font-mono text-slate-400">
+                                <td className="py-2 pr-3 font-mono text-[var(--text-muted)]">
                                   {tx.odometer_km
                                     ? `${Math.round(tx.odometer_km).toLocaleString('tr-TR')} km`
                                     : '—'}
                                 </td>
-                                <td className="py-2 pr-3 font-mono text-emerald-300">
+                                <td className="py-2 pr-3 font-mono text-[var(--accent-ink)]">
                                   {tx.metric_label}
                                 </td>
                               </tr>
@@ -1198,6 +1566,92 @@ export function FleetCommandView({
                         </table>
                       </div>
                     )}
+                  </div>
+                )}
+
+                {dossierTab === 'operations' && (
+                  <div className="space-y-4">
+                    <div className="surface-card p-4 space-y-3">
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)] flex items-center gap-2">
+                        <Route className="w-4 h-4 text-[var(--series-cng)]" /> Görev Yaptığı Hatlar
+                      </h4>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead className="text-[var(--text-muted)] border-b border-[var(--border-default)]">
+                            <tr>
+                              <th className="py-2 pr-3">Hat ID</th>
+                              <th className="py-2 pr-3">Uzunluk</th>
+                              <th className="py-2 pr-3">12 Gün Sefer</th>
+                              <th className="py-2 pr-3">9 Ay Tahmini Yolcu</th>
+                              <th className="py-2 pr-3">9 Ay Tahmini KM</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[var(--border-subtle)]">
+                            {dossier.routes.map((rt, i) => (
+                              <tr
+                                key={`${rt.route_id}-${i}`}
+                                className="text-[var(--text-primary)]"
+                              >
+                                <td className="py-2 pr-3 font-mono font-bold text-[var(--series-cng)]">
+                                  {rt.route_id}
+                                </td>
+                                <td className="py-2 pr-3 font-mono">
+                                  {rt.route_length_km
+                                    ? `${formatNumberTR(rt.route_length_km, 1)} km`
+                                    : '—'}
+                                </td>
+                                <td className="py-2 pr-3 font-mono">{rt.trips_12d}</td>
+                                <td className="py-2 pr-3 font-mono font-semibold">
+                                  {rt.est_passengers_9m.toLocaleString('tr-TR')}
+                                </td>
+                                <td className="py-2 pr-3 font-mono">
+                                  {formatNumberTR(rt.est_km_9m, 0)} km
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+
+                    <div className="surface-card p-4 space-y-3">
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)] flex items-center gap-2">
+                        <Users className="w-4 h-4 text-[var(--accent-ink)]" /> Şoför Dağılımı
+                      </h4>
+                      <div className="overflow-x-auto max-h-64">
+                        <table className="w-full text-left text-xs">
+                          <thead className="text-[var(--text-muted)] border-b border-[var(--border-default)]">
+                            <tr>
+                              <th className="py-2 pr-3">Şoför Kodu</th>
+                              <th className="py-2 pr-3">Sefer</th>
+                              <th className="py-2 pr-3">Yolcu</th>
+                              <th className="py-2 pr-3">Sefer KM</th>
+                              <th className="py-2 pr-3">Aktif Gün</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[var(--border-subtle)]">
+                            {dossier.drivers.map((dr, i) => (
+                              <tr
+                                key={`${dr.driver_code}-${i}`}
+                                className="text-[var(--text-primary)]"
+                              >
+                                <td className="py-2 pr-3 font-mono font-bold text-[var(--accent-ink)]">
+                                  {dr.driver_code}
+                                </td>
+                                <td className="py-2 pr-3 font-mono">{dr.trips_12d}</td>
+                                <td className="py-2 pr-3 font-mono">
+                                  {dr.passengers_12d.toLocaleString('tr-TR')}
+                                </td>
+                                <td className="py-2 pr-3 font-mono">
+                                  {formatNumberTR(dr.trip_km_12d, 1)} km
+                                </td>
+                                <td className="py-2 pr-3 font-mono">{dr.active_days} gün</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
                   </div>
                 )}
               </>

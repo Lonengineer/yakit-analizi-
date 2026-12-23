@@ -26,6 +26,8 @@ test-studio/results/*.jsonl
 
 # Node / Frontend / Desktop
 node_modules/
+.vite/
+test-results/
 frontend/dist/
 frontend/playwright-report/
 frontend/test-results/

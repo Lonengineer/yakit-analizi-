@@ -3,7 +3,6 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  CloudSun,
   Cpu,
   Eye,
   HelpCircle,
@@ -12,7 +11,6 @@ import {
 } from 'lucide-react';
 import type { AnomalyItem } from '../api/types';
 import {
-  buildEnvironmentalContextTR,
   buildPlainAnomalyDiagnosticTR,
   formatNumberTR,
   getAlgorithmTranslatorTR,
@@ -75,7 +73,6 @@ export function ShapInspectorCard({
         ? 'Belirgin Olağan Dışı Durum'
         : 'İzleme Düzeyi Fark';
 
-  const envInfo = buildEnvironmentalContextTR(anomaly.engine_type, anomaly.triggered_rules);
   const plainDiag = buildPlainAnomalyDiagnosticTR(anomaly);
 
   const maxAbs = Math.max(...anomaly.shap_values.map((s) => Math.abs(s.shap_delta)), 0.05);
@@ -160,11 +157,6 @@ export function ShapInspectorCard({
           <span>
             <strong>Önerilen İlk Saha Adımı:</strong> {plainDiag.firstActionTR}
           </span>
-        </div>
-
-        <div className="pt-2 border-t border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] flex items-start gap-1.5">
-          <CloudSun className="w-3.5 h-3.5 text-[var(--status-warning)] shrink-0 mt-0.5" />
-          <span>{envInfo.shortNaturalHint}</span>
         </div>
       </div>
 
@@ -336,7 +328,7 @@ export function ShapInspectorCard({
               </div>
             ))}
             <div className="pt-2 border-t border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)] leading-relaxed">
-              {envInfo.missingDataCaveat}
+              Karar skoru, yalnızca araç ve istasyon yakıt dolum geçmişi kullanılarak hesaplanır.
             </div>
           </div>
         )}

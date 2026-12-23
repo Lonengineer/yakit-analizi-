@@ -123,34 +123,64 @@ class DieselAnomalyEngine(AnomalyEngineProtocol):
         hours_of_day = work["hour_of_day"].to_numpy(dtype=np.float64)
         is_night = work["is_night_refuel"].to_numpy(dtype=np.bool_)
 
-        # İstasyon medyanı ve Empirik Bayes destekli sağlam MAD ölçeği (sabit litre tavanı olmadan)
+        # İstasyon medyanı yalnızca bağlamsal referans ve mevcut istemci şeması uyumu için tutulur;
+        # risk kararı araçlar arası litre kıyaslamasına değil, aracın kendi depo zarfına ve geçmişine dayanır.
         fleet_med_vol = float(np.median(vols)) if n > 0 else 150.0
-        fleet_mad_vol = max(1.4826 * float(np.median(np.abs(vols - fleet_med_vol))), 1.0) if n > 0 else 15.0
+        fleet_mad_vol = (
+            max(1.4826 * float(np.median(np.abs(vols - fleet_med_vol))), 5.0) if n > 0 else 15.0
+        )
 
         station_medians = (
-            work.groupby("station_name")["volume_liters"].transform("median").to_numpy(dtype=np.float64)
-        )
-        work["_abs_st_dev"] = np.abs(vols - station_medians)
-        raw_station_mads = (
-            1.4826
-            * work.groupby("station_name")["_abs_st_dev"].transform("median").to_numpy(dtype=np.float64)
-        )
-        station_counts = work.groupby("station_name")["id"].transform("count").to_numpy(dtype=np.float64)
-        st_eb_w = np.maximum(station_counts - 1.0, 0.0) / (np.maximum(station_counts - 1.0, 0.0) + 5.0)
-        station_mads = np.maximum(
-            st_eb_w * raw_station_mads + (1.0 - st_eb_w) * fleet_mad_vol,
-            station_medians * 0.05,
-        )
-        station_mad_z = (vols - station_medians) / np.maximum(station_mads, 1e-6)
-        station_pct_diff = ((vols - station_medians) / np.maximum(station_medians, 1.0)) * 100.0
-
-        # Araç bazlı ampirik tam depo ölçeği (P95) — sabit 420 L veya 325 L yerine her aracın kendi kapasitesi
-        fleet_p95_vol = float(np.percentile(vols, 95)) if n > 0 else 250.0
-        veh_p95_vol = (
-            work.groupby("vehicle_id")["volume_liters"]
-            .transform(lambda s: float(np.percentile(s, 95)) if len(s) >= 5 else fleet_p95_vol)
+            work.groupby("station_name")["volume_liters"]
+            .transform("median")
             .to_numpy(dtype=np.float64)
         )
+        station_counts = (
+            work.groupby("station_name")["id"].transform("count").to_numpy(dtype=np.float64)
+        )
+
+        # Aracın kendi dolum medyanı ve Empirik Bayes destekli sağlam MAD ölçeği
+        veh_counts = work.groupby("vehicle_id")["id"].transform("count").to_numpy(dtype=np.float64)
+        raw_veh_medians = (
+            work.groupby("vehicle_id")["volume_liters"]
+            .transform("median")
+            .to_numpy(dtype=np.float64)
+        )
+        veh_median_vol = np.where(veh_counts >= 3, raw_veh_medians, fleet_med_vol)
+        work["_abs_veh_dev"] = np.abs(vols - veh_median_vol)
+        raw_veh_mads = 1.4826 * work.groupby("vehicle_id")["_abs_veh_dev"].transform(
+            "median"
+        ).to_numpy(dtype=np.float64)
+        veh_eb_w = np.maximum(veh_counts - 1.0, 0.0) / (np.maximum(veh_counts - 1.0, 0.0) + 5.0)
+        veh_mad_vol = np.maximum(
+            veh_eb_w * raw_veh_mads + (1.0 - veh_eb_w) * fleet_mad_vol,
+            np.maximum(veh_median_vol * 0.08, 5.0),
+        )
+        veh_vol_mad_z = (vols - veh_median_vol) / np.maximum(veh_mad_vol, 1e-6)
+
+        # Aracın kendi ampirik depo ölçeği (P95 — aşırı tekil sapmalardan etkilenmeyen inlier P95)
+        fleet_p95_vol = float(np.percentile(vols, 95)) if n > 0 else 250.0
+        veh_p95_vol = np.full(n, fleet_p95_vol, dtype=np.float64)
+        for _vid, grp in work.groupby("vehicle_id", sort=False):
+            idx = grp.index.to_numpy()
+            v_arr = vols[idx]
+            v_med = float(np.median(v_arr))
+            inliers = v_arr[v_arr <= 1.8 * v_med]
+            if inliers.size >= 5:
+                veh_p95_vol[idx] = float(np.percentile(inliers, 95))
+            elif v_arr.size >= 8:
+                veh_p95_vol[idx] = float(np.percentile(v_arr, 90))
+
+        # Fiziksel depo üst zarfı: tanımlı tank_capacity varsa %3 toleransla onu, yoksa aracın ampirik zarfını kullan
+        empirical_envelope_l = np.maximum(veh_p95_vol * 1.25, veh_median_vol + 4.5 * veh_mad_vol)
+        if "tank_capacity" in work.columns:
+            tc_arr = pd.to_numeric(work["tank_capacity"], errors="coerce").to_numpy(
+                dtype=np.float64
+            )
+            has_tc = np.isfinite(tc_arr) & (tc_arr > 20.0)
+            tank_envelope_l = np.where(has_tc, tc_arr * 1.03, empirical_envelope_l)
+        else:
+            tank_envelope_l = empirical_envelope_l
 
         raw_delta_h = work["delta_hours"].to_numpy(dtype=np.float64)
         veh_median_gap = (
@@ -180,7 +210,9 @@ class DieselAnomalyEngine(AnomalyEngineProtocol):
         )
 
         # Araç bazlı EWMA Litre/Saat yoğunluk kayması
-        safe_gap_for_rate = np.where(is_split_pump_fill, veh_median_gap, np.maximum(effective_delta_h, 1.0))
+        safe_gap_for_rate = np.where(
+            is_split_pump_fill, veh_median_gap, np.maximum(effective_delta_h, 1.0)
+        )
         burn_rate_proxy = vols / safe_gap_for_rate
         ewma_rate_arr = np.zeros(n, dtype=np.float64)
         ewma_drift_breach = np.zeros(n, dtype=np.bool_)
@@ -197,7 +229,11 @@ class DieselAnomalyEngine(AnomalyEngineProtocol):
             ew_ucl = med_r + 2.85 * mad_r * ew_factor
             if r_vec.size >= 4:
                 for k in range(3, r_vec.size):
-                    if ew_r[k] > ew_r[k - 1] > ew_r[k - 2] and ew_r[k] > ew_ucl[k] and r_vec[k] > med_r + mad_r:
+                    if (
+                        ew_r[k] > ew_r[k - 1] > ew_r[k - 2]
+                        and ew_r[k] > ew_ucl[k]
+                        and r_vec[k] > med_r + mad_r
+                    ):
                         ewma_drift_breach[idx[k]] = True
 
         lambda_rate = 1.0 / np.maximum(veh_median_gap, 4.0)
@@ -219,10 +255,18 @@ class DieselAnomalyEngine(AnomalyEngineProtocol):
                 | ((effective_delta_h <= 0.33) & ((prev_vol + vols) > (1.15 * veh_p95_vol)))
             )
         )
-        night_breach = (hours_of_day >= n_start) & (hours_of_day < n_end)
+        night_breach = is_night & (hours_of_day >= n_start) & (hours_of_day < n_end)
         is_night = night_breach
-        # Sabit litre eşiği olmadan Iglewicz & Hoaglin (1993) parametrik olmayan eş-grup MAD testi
-        volume_spike_breach = (station_mad_z >= 3.5) & (vols > 1.35 * station_medians)
+        # Başka otobüsün tek fişi yerine aracın kendi fiziksel depo kapasitesi aşımı (tekil veya 60 dk kümülatif)
+        single_overfill = vols > tank_envelope_l
+        cumulative_60m_overfill = (
+            has_prior
+            & same_veh
+            & (~is_split_pump_fill)
+            & (effective_delta_h <= 1.0)
+            & ((prev_vol + vols) > np.maximum(tank_envelope_l, 1.15 * veh_p95_vol))
+        )
+        tank_overfill_breach = single_overfill | cumulative_60m_overfill
 
         shortness_index = np.where(
             is_split_pump_fill,
@@ -234,7 +278,7 @@ class DieselAnomalyEngine(AnomalyEngineProtocol):
             vols,
             shortness_index,
             is_night.astype(np.float64),
-            station_mad_z,
+            veh_vol_mad_z,
             ewma_rate_arr,
             station_counts / float(max(n, 1)),
         ]
@@ -242,7 +286,7 @@ class DieselAnomalyEngine(AnomalyEngineProtocol):
             "volume_liters",
             "refuel_frequency_index",
             "is_night_refuel",
-            "station_mad_z",
+            "vehicle_volume_mad_z",
             "ewma_hourly_burn_rate",
             "station_visit_share",
         ]
@@ -250,7 +294,7 @@ class DieselAnomalyEngine(AnomalyEngineProtocol):
             "Alınan Motorin (Litre)",
             "Kısa Aralık Sıklık Endeksi (24s/Δt)",
             "Gece Mesai Dışı Dolum (00:00-05:00)",
-            "İstasyon Eş-Grup Z-Sapması",
+            "Aracın Kendi Hacim Sapması (Z)",
             "EWMA Saatlik Tüketim Yoğunluğu (L/saat)",
             "İstasyon Yoğunluk Payı",
         ]
@@ -260,7 +304,7 @@ class DieselAnomalyEngine(AnomalyEngineProtocol):
             feat_labels.append(col)
 
         x_mat = np.column_stack(feat_list)
-        rule_mask = rapid_refuel_breach | night_breach | volume_spike_breach | ewma_drift_breach
+        rule_mask = rapid_refuel_breach | night_breach | tank_overfill_breach | ewma_drift_breach
 
         xai_out = self._xai.fit_score_and_explain(
             feature_matrix=x_mat,
@@ -270,7 +314,7 @@ class DieselAnomalyEngine(AnomalyEngineProtocol):
         )
 
         final_mask = rule_mask | (
-            xai_out.is_outlier_flags & (xai_out.risk_scores >= 0.80) & (station_mad_z > 2.8)
+            xai_out.is_outlier_flags & (xai_out.risk_scores >= 0.80) & (veh_vol_mad_z > 3.2)
         )
         missing_shap = [
             int(i) for i in np.flatnonzero(final_mask) if int(i) not in xai_out.shap_by_row_index
@@ -292,6 +336,16 @@ class DieselAnomalyEngine(AnomalyEngineProtocol):
             ts_val = row["refuel_timestamp"]
             hh_mm = ts_val.strftime("%H:%M") if hasattr(ts_val, "strftime") else str(ts_val)[11:16]
 
+            if bool(tank_overfill_breach[i]):
+                rules.append("TANK_CAPACITY_OVERFILL")
+                if bool(single_overfill[i]):
+                    reasons_tr.append(
+                        f"Fiziksel depo zarfı aşımı: tek fişte {vols[i]:.1f} L motorin yazıldı (bu aracın üst depo sınırı ~{tank_envelope_l[i]:.0f} L)"
+                    )
+                else:
+                    reasons_tr.append(
+                        f"60 dakika içinde ardışık dolumlarla toplam {prev_vol[i] + vols[i]:.1f} L motorin kaydedildi (aracın tek depo sınırı ~{tank_envelope_l[i]:.0f} L)"
+                    )
             if bool(rapid_refuel_breach[i]):
                 rules.append("POISSON_RAPID_REFUEL")
                 reasons_tr.append(
@@ -303,40 +357,47 @@ class DieselAnomalyEngine(AnomalyEngineProtocol):
             if bool(ewma_drift_breach[i]):
                 rules.append("EWMA_FREQUENCY_DRIFT")
                 reasons_tr.append(
-                    f"Dolum sıklığında ve saatlik yakıt çekişinde artış ({ewma_rate_arr[i]:.1f} L/saat)"
-                )
-            if bool(volume_spike_breach[i]):
-                rules.append("STATION_EXCESS_VOLUME")
-                reasons_tr.append(
-                    f"Aynı istasyondaki emsal araç ortalamasından ({station_medians[i]:.1f} L) %{station_pct_diff[i]:.0f} daha fazla alım"
+                    f"Aracın kendi geçmişine göre dolum sıklığı ve saatlik yakıt çekişi yükseldi ({ewma_rate_arr[i]:.1f} L/saat)"
                 )
             if bool(xai_out.is_outlier_flags[i]):
                 rules.append("ISOLATION_FOREST_OUTLIER")
 
             consensus_count = len(rules)
             ml_score = float(xai_out.risk_scores[i])
-            if consensus_count >= 3 or (
-                "POISSON_RAPID_REFUEL" in rules and "NIGHT_OUT_OF_HOURS_REFUEL" in rules
+            if (
+                "TANK_CAPACITY_OVERFILL" in rules
+                or consensus_count >= 3
+                or (
+                    "POISSON_RAPID_REFUEL" in rules
+                    and ("NIGHT_OUT_OF_HOURS_REFUEL" in rules or effective_delta_h[i] <= 3.5)
+                )
             ):
                 ml_score = max(ml_score, 0.94)
                 severity = AnomalySeverity.CRITICAL
-            elif "POISSON_RAPID_REFUEL" in rules:
-                ml_score = max(ml_score, 0.86)
-                severity = AnomalySeverity.CRITICAL if effective_delta_h[i] <= 4.5 else AnomalySeverity.HIGH
+            elif "POISSON_RAPID_REFUEL" in rules or (consensus_count >= 2 and vols[i] >= heavy_l):
+                ml_score = max(ml_score, 0.82)
+                severity = AnomalySeverity.HIGH
             elif "NIGHT_OUT_OF_HOURS_REFUEL" in rules or "EWMA_FREQUENCY_DRIFT" in rules:
-                ml_score = max(ml_score, 0.74 if vols[i] >= heavy_l else 0.62)
-                severity = AnomalySeverity.HIGH if vols[i] >= heavy_l else AnomalySeverity.MEDIUM
+                ml_score = max(ml_score, 0.68 if vols[i] >= heavy_l else 0.58)
+                severity = AnomalySeverity.MEDIUM
             else:
-                severity = AnomalySeverity.HIGH if ml_score >= 0.80 else AnomalySeverity.MEDIUM
+                severity = AnomalySeverity.HIGH if ml_score >= 0.84 else AnomalySeverity.MEDIUM
 
             contribs = xai_out.shap_by_row_index.get(i, [])
             explanation = format_turkish_shap_explanation(reasons_tr, contribs)
 
-            if "POISSON_RAPID_REFUEL" in rules:
+            if "TANK_CAPACITY_OVERFILL" in rules:
+                if bool(single_overfill[i]):
+                    excess_l = round(max(0.0, vols[i] - tank_envelope_l[i]), 2)
+                else:
+                    excess_l = round(max(0.0, (prev_vol[i] + vols[i]) - tank_envelope_l[i]), 2)
+            elif "POISSON_RAPID_REFUEL" in rules:
                 max_burnable = effective_delta_h[i] * 14.0
                 excess_l = round(max(0.0, vols[i] - max_burnable), 2)
+            elif "EWMA_FREQUENCY_DRIFT" in rules:
+                excess_l = round(max(0.0, vols[i] - veh_median_vol[i]), 2)
             else:
-                excess_l = round(max(0.0, vols[i] - station_medians[i]), 2)
+                excess_l = 0.0
 
             anomalies.append(
                 AnomalyRecordDTO(
@@ -361,6 +422,8 @@ class DieselAnomalyEngine(AnomalyEngineProtocol):
                         if bool(has_prior[i])
                         else None,
                         "hour_of_day": int(hours_of_day[i]),
+                        "vehicle_median_liters": round(float(veh_median_vol[i]), 2),
+                        "tank_envelope_liters": round(float(tank_envelope_l[i]), 1),
                         "station_median_liters": round(float(station_medians[i]), 2),
                         "ewma_burn_rate": round(float(ewma_rate_arr[i]), 2),
                         "consensus_count": consensus_count,

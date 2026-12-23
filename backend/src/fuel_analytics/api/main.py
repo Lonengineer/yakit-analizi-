@@ -12,7 +12,7 @@ from fuel_analytics.api.v1.router import router as v1_router
 from fuel_analytics.core.config import get_settings
 from fuel_analytics.core.exceptions import EntityNotFoundError, FuelAnalyticsError
 from fuel_analytics.core.logging import configure_logging
-from fuel_analytics.db.session import init_db
+from fuel_analytics.db.session import checkpoint_sqlite_wal, init_db
 
 
 @asynccontextmanager
@@ -21,6 +21,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     configure_logging(json_logs=(settings.environment == "production"))
     await init_db()
     yield
+    await checkpoint_sqlite_wal(mode="TRUNCATE")
 
 
 def create_app() -> FastAPI:

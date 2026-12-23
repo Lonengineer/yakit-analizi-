@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Any
@@ -44,8 +45,9 @@ from fuel_analytics.ingestion.validators import (
     _is_summary_footer_row,
     compute_cng_fingerprint,
     compute_diesel_fingerprint,
-    validate_cng_rows,
-    validate_diesel_rows,
+    parse_tr_number,
+    validate_cng_rows_detailed,
+    validate_diesel_rows_detailed,
     validate_fleet_summary_rows,
 )
 from fuel_analytics.ingestion.workbook_parser import ParsedSheetBundle, parse_workbook_bundles
@@ -105,15 +107,17 @@ class SmartImportReportDTO:
     sheets_detected: list[SheetDetectionDTO] = field(default_factory=list)
     column_mappings: list[ColumnMappingInsight] = field(default_factory=list)
     new_extra_columns: list[str] = field(default_factory=list)
+    inactive_empty_count: int = 0
+    missing_odometer_preserved_count: int = 0
+    rejected_quarantine_count: int = 0
+    isolated_warning_count: int = 0
+    row_accounting_balanced: bool = True
+    quarantine_breakdown: dict[str, int] = field(default_factory=dict)
 
 
 def _safe_float(val: Any, default: float = 0.0) -> float:
-    if val is None or val != val:
-        return default
-    try:
-        return float(val)
-    except (TypeError, ValueError):
-        return default
+    parsed = parse_tr_number(val)
+    return parsed if parsed is not None else default
 
 
 def _safe_int(val: Any, default: int = 0) -> int:
@@ -174,7 +178,7 @@ class SmartExcelSyncService:
         seen_raw_hdr: set[str] = set()
         new_extra_cols: list[str] = []
         seen_extra: set[str] = set()
-        for b in (selected_bundles or bundles):
+        for b in selected_bundles or bundles:
             for ins in b.column_insights:
                 if ins.raw_header not in seen_raw_hdr:
                     seen_raw_hdr.add(ins.raw_header)
@@ -193,9 +197,7 @@ class SmartExcelSyncService:
             "OPS_VEHICLE_ROUTES": 6,
             "OPS_DRIVER_USAGE": 7,
         }
-        ordered = sorted(
-            selected_bundles, key=lambda x: order_priority.get(x.detected_kind, 99)
-        )
+        ordered = sorted(selected_bundles, key=lambda x: order_priority.get(x.detected_kind, 99))
 
         tot_rows = 0
         tot_dups = 0
@@ -203,12 +205,21 @@ class SmartExcelSyncService:
         tot_upd = 0
         tot_unch = 0
         tot_quar = 0
+        tot_inactive = 0
+        tot_missing_odo = 0
+        tot_rejected = 0
+        tot_isolated = 0
+        all_balanced = True
+        merged_q_breakdown: Counter[str] = Counter()
         agg_samples: list[DiffChangeSample] = []
 
         for b in ordered:
             kind = b.detected_kind
             # Kullanıcı açıkça belirli bir tip seçmişse ve tek sayfa ise o tipi zorla
-            if source_type not in (SourceFileType.AUTO_WORKBOOK, SourceFileType.OPERATIONS_TELEMETRY):
+            if source_type not in (
+                SourceFileType.AUTO_WORKBOOK,
+                SourceFileType.OPERATIONS_TELEMETRY,
+            ):
                 if kind not in ("CNG_TRANSACTIONS", "DIESEL_TRANSACTIONS", "FLEET_SUMMARY"):
                     kind = source_type.value
 
@@ -245,6 +256,13 @@ class SmartExcelSyncService:
             tot_upd += sub_rep.updated_count
             tot_unch += sub_rep.unchanged_skipped_count
             tot_quar += sub_rep.quarantined_count
+            tot_inactive += sub_rep.inactive_empty_count
+            tot_missing_odo += sub_rep.missing_odometer_preserved_count
+            tot_rejected += sub_rep.rejected_quarantine_count
+            tot_isolated += sub_rep.isolated_warning_count
+            if not sub_rep.row_accounting_balanced:
+                all_balanced = False
+            merged_q_breakdown.update(sub_rep.quarantine_breakdown)
             for smp in sub_rep.samples:
                 if len(agg_samples) < 12:
                     agg_samples.append(smp)
@@ -252,6 +270,9 @@ class SmartExcelSyncService:
         if not dry_run:
             await refresh_vehicle_quality_scores(self._session)
 
+        computed_balanced = all_balanced and (
+            tot_rows == tot_ins + tot_upd + tot_unch + tot_dups + tot_inactive + tot_rejected
+        )
         elapsed = round((time.perf_counter() - t0) * 1000.0, 2)
         return SmartImportReportDTO(
             file_name=file_name,
@@ -268,6 +289,12 @@ class SmartExcelSyncService:
             sheets_detected=sheet_dtos,
             column_mappings=col_insights,
             new_extra_columns=new_extra_cols,
+            inactive_empty_count=tot_inactive,
+            missing_odometer_preserved_count=tot_missing_odo,
+            rejected_quarantine_count=tot_rejected,
+            isolated_warning_count=tot_isolated,
+            row_accounting_balanced=computed_balanced,
+            quarantine_breakdown=dict(merged_q_breakdown),
         )
 
     def _select_bundles(
@@ -299,7 +326,12 @@ class SmartExcelSyncService:
                 b
                 for b in bundles
                 if b.detected_kind
-                in ("OPS_VEHICLE_SUMMARY", "OPS_VEHICLE_ROUTES", "OPS_DRIVER_USAGE", "MONTHLY_TOTALS")
+                in (
+                    "OPS_VEHICLE_SUMMARY",
+                    "OPS_VEHICLE_ROUTES",
+                    "OPS_DRIVER_USAGE",
+                    "MONTHLY_TOTALS",
+                )
             ]
             return ops or bundles[:1]
 
@@ -346,6 +378,12 @@ class SmartExcelSyncService:
             sheets_detected=[],
             column_mappings=insights,
             new_extra_columns=extra_cols,
+            inactive_empty_count=res.inactive_empty_count,
+            missing_odometer_preserved_count=res.missing_odometer_preserved_count,
+            rejected_quarantine_count=res.rejected_quarantine_count,
+            isolated_warning_count=res.isolated_warning_count,
+            row_accounting_balanced=res.row_accounting_balanced,
+            quarantine_breakdown=res.quarantine_breakdown,
         )
 
     async def _create_audit_batch(
@@ -403,7 +441,9 @@ class SmartExcelSyncService:
         """Özet sayfalardaki 'Son alımdaki KM' ve 'Yakıt alınan istasyonlar' gibi ek alanları 360° profile işler."""
         existing_profiles = {
             p.vehicle_id: p
-            for p in (await self._session.execute(select(VehicleOperationalProfile))).scalars().all()
+            for p in (await self._session.execute(select(VehicleOperationalProfile)))
+            .scalars()
+            .all()
         }
         known = {"plate_number", "station_name", "odometer_km"}
         for raw in raw_rows:
@@ -447,7 +487,9 @@ class SmartExcelSyncService:
         }
         existing_profiles = {
             p.plate_number: p
-            for p in (await self._session.execute(select(VehicleOperationalProfile))).scalars().all()
+            for p in (await self._session.execute(select(VehicleOperationalProfile)))
+            .scalars()
+            .all()
         }
 
         inserted = 0
@@ -459,7 +501,9 @@ class SmartExcelSyncService:
             for raw in bundle.records:
                 if _is_summary_footer_row(raw):
                     continue
-                slug_row = {_clean_slug(str(k)): v for k, v in raw.items() if v == v and v is not None}
+                slug_row = {
+                    _clean_slug(str(k)): v for k, v in raw.items() if v == v and v is not None
+                }
                 plate = normalize_plate(slug_row.get("plaka") or slug_row.get("plaka_kaynak"))
                 if not plate:
                     continue
@@ -468,8 +512,16 @@ class SmartExcelSyncService:
                 veh = all_vehicles.get(plate)
                 if veh is None:
                     inserted += 1
-                    brand_val = str(slug_row.get("marka_envanter") or slug_row.get("marka") or ("Karsan" if fuel_enum == FuelType.CNG else "Mercedes-Benz"))
-                    model_val = str(slug_row.get("model_envanter") or slug_row.get("model") or ("Atak CNG" if fuel_enum == FuelType.CNG else "Conecto Körüklü"))
+                    brand_val = str(
+                        slug_row.get("marka_envanter")
+                        or slug_row.get("marka")
+                        or ("Karsan" if fuel_enum == FuelType.CNG else "Mercedes-Benz")
+                    )
+                    model_val = str(
+                        slug_row.get("model_envanter")
+                        or slug_row.get("model")
+                        or ("Atak CNG" if fuel_enum == FuelType.CNG else "Conecto Körüklü")
+                    )
                     mfg = _safe_int(slug_row.get("model_yili"), 0) or None
                     if not dry_run:
                         veh = Vehicle(
@@ -487,7 +539,11 @@ class SmartExcelSyncService:
                 else:
                     updated += 1
                     if not dry_run:
-                        if slug_row.get("marka_envanter") and veh.brand in ("Bilinmiyor", "Karsan", "Mercedes-Benz"):
+                        if slug_row.get("marka_envanter") and veh.brand in (
+                            "Bilinmiyor",
+                            "Karsan",
+                            "Mercedes-Benz",
+                        ):
                             veh.brand = str(slug_row["marka_envanter"])
                         if slug_row.get("model_envanter"):
                             veh.model = str(slug_row["model_envanter"])
@@ -535,8 +591,12 @@ class SmartExcelSyncService:
                         prof.active_days_12d = _safe_int(slug_row.get("aktif_gun_12_gun"))
                         prof.est_trips_9m = _safe_int(slug_row.get("tahmini_sefer_sayisi_273_gun"))
                         prof.est_passengers_9m = _safe_int(slug_row.get("tahmini_yolcu_273_gun"))
-                        prof.est_km_9m = round(_safe_float(slug_row.get("tahmini_sefer_km_273_gun")), 2)
-                        prof.est_minutes_9m = round(_safe_float(slug_row.get("tahmini_dakika_273_gun")), 2)
+                        prof.est_km_9m = round(
+                            _safe_float(slug_row.get("tahmini_sefer_km_273_gun")), 2
+                        )
+                        prof.est_minutes_9m = round(
+                            _safe_float(slug_row.get("tahmini_dakika_273_gun")), 2
+                        )
                         f9 = _safe_float(slug_row.get("9_aylik_yakit_miktari"), -1.0)
                         if f9 > 0:
                             prof.nine_month_fuel_volume = round(f9, 2)
@@ -550,7 +610,9 @@ class SmartExcelSyncService:
             for raw in bundle.records:
                 if _is_summary_footer_row(raw):
                     continue
-                slug_row = {_clean_slug(str(k)): v for k, v in raw.items() if v == v and v is not None}
+                slug_row = {
+                    _clean_slug(str(k)): v for k, v in raw.items() if v == v and v is not None
+                }
                 plate = normalize_plate(slug_row.get("plaka"))
                 route_id = str(slug_row.get("hat_id") or "").strip()
                 if not plate or not route_id:
@@ -579,7 +641,8 @@ class SmartExcelSyncService:
                             plate_number=plate,
                             route_no=str(slug_row.get("hat_no") or ""),
                             route_id=route_id,
-                            route_length_km=_safe_float(slug_row.get("hat_uzunlugu_km"), 0.0) or None,
+                            route_length_km=_safe_float(slug_row.get("hat_uzunlugu_km"), 0.0)
+                            or None,
                             trips_12d=_safe_int(slug_row.get("sefer_12_gun")),
                             passengers_12d=_safe_int(slug_row.get("yolcu_12_gun")),
                             trip_km_12d=round(_safe_float(slug_row.get("sefer_km_12_gun")), 2),
@@ -597,7 +660,9 @@ class SmartExcelSyncService:
             for raw in bundle.records:
                 if _is_summary_footer_row(raw):
                     continue
-                slug_row = {_clean_slug(str(k)): v for k, v in raw.items() if v == v and v is not None}
+                slug_row = {
+                    _clean_slug(str(k)): v for k, v in raw.items() if v == v and v is not None
+                }
                 plate = normalize_plate(slug_row.get("plaka"))
                 drv = str(slug_row.get("sofor_adi_soyadi") or "").strip()
                 if not plate or not drv:
@@ -632,8 +697,12 @@ class SmartExcelSyncService:
                             passengers_12d=_safe_int(slug_row.get("yolcu_12_gun")),
                             trip_km_12d=round(_safe_float(slug_row.get("sefer_km_12_gun")), 2),
                             active_days=_safe_int(slug_row.get("aktif_gun")),
-                            first_seen=f_seen.strftime("%Y-%m-%d") if isinstance(f_seen, (date, datetime)) else str(f_seen or "")[:10],
-                            last_seen=l_seen.strftime("%Y-%m-%d") if isinstance(l_seen, (date, datetime)) else str(l_seen or "")[:10],
+                            first_seen=f_seen.strftime("%Y-%m-%d")
+                            if isinstance(f_seen, (date, datetime))
+                            else str(f_seen or "")[:10],
+                            last_seen=l_seen.strftime("%Y-%m-%d")
+                            if isinstance(l_seen, (date, datetime))
+                            else str(l_seen or "")[:10],
                         )
                     )
 
@@ -650,6 +719,7 @@ class SmartExcelSyncService:
             )
             await self._session.commit()
 
+        op_inactive = max(0, bundle.row_count - inserted - updated - unchanged)
         return SmartImportReportDTO(
             file_name=bundle.sheet_name,
             source_type=SourceFileType.OPERATIONS_TELEMETRY,
@@ -662,6 +732,10 @@ class SmartExcelSyncService:
             quarantined_count=0,
             duration_ms=elapsed,
             samples=samples,
+            inactive_empty_count=op_inactive,
+            row_accounting_balanced=(
+                bundle.row_count == inserted + updated + unchanged + op_inactive
+            ),
         )
 
     async def _sync_fleet_summary(
@@ -782,6 +856,8 @@ class SmartExcelSyncService:
             await self._persist_quarantine(batch_id, SourceFileType.FLEET_SUMMARY, quarantined)
             await self._session.commit()
 
+        sum_inactive = max(0, len(raw_rows) - len(valid_rows) - len(quarantined))
+        sum_q_counts = dict(Counter(q.error_code for q in quarantined))
         return SmartImportReportDTO(
             file_name=file_name,
             source_type=SourceFileType.FLEET_SUMMARY,
@@ -794,6 +870,14 @@ class SmartExcelSyncService:
             quarantined_count=len(quarantined),
             duration_ms=elapsed,
             samples=samples,
+            inactive_empty_count=sum_inactive,
+            rejected_quarantine_count=len(quarantined),
+            isolated_warning_count=0,
+            row_accounting_balanced=(
+                len(raw_rows)
+                == inserted + updated + unchanged + in_file_dups + sum_inactive + len(quarantined)
+            ),
+            quarantine_breakdown=sum_q_counts,
         )
 
     async def _sync_cng(
@@ -803,7 +887,9 @@ class SmartExcelSyncService:
         dry_run: bool,
         t0: float,
     ) -> SmartImportReportDTO:
-        valid_rows, quarantined = validate_cng_rows(raw_rows, self._settings)
+        valid_rows, quarantined, inactive_empty_count = validate_cng_rows_detailed(
+            raw_rows, self._settings
+        )
 
         dedup_map: dict[tuple[str, date, str], tuple[int, CngRawRowSchema, dict[str, Any]]] = {}
         for idx, schema, extra in valid_rows:
@@ -824,7 +910,10 @@ class SmartExcelSyncService:
                     QuarantineEntry(
                         row_index=idx,
                         plate_hint=schema.plate_number,
-                        raw_row={"plate_number": schema.plate_number, "volume_m3": schema.volume_m3},
+                        raw_row={
+                            "plate_number": schema.plate_number,
+                            "volume_m3": schema.volume_m3,
+                        },
                         error_code="FUEL_TYPE_MISMATCH",
                         severity=QuarantineSeverity.REJECTED,
                         error_message_tr=(
@@ -836,19 +925,21 @@ class SmartExcelSyncService:
                 clean_items.append((idx, schema, extra))
 
         target_plates = {s.plate_number for _, s, _ in clean_items}
-        existing_cng_ids = [
-            all_vehicles[p].id for p in target_plates if p in all_vehicles
-        ]
+        existing_cng_ids = [all_vehicles[p].id for p in target_plates if p in all_vehicles]
         existing_tx_map: dict[tuple[str, date, str], CngTransaction] = {}
         inv_vid = {v.id: p for p, v in all_vehicles.items()}
         if existing_cng_ids:
             for i in range(0, len(existing_cng_ids), 800):
                 sub_ids = existing_cng_ids[i : i + 800]
                 rows = (
-                    await self._session.execute(
-                        select(CngTransaction).where(CngTransaction.vehicle_id.in_(sub_ids))
+                    (
+                        await self._session.execute(
+                            select(CngTransaction).where(CngTransaction.vehicle_id.in_(sub_ids))
+                        )
                     )
-                ).scalars().all()
+                    .scalars()
+                    .all()
+                )
                 for tx in rows:
                     plate = inv_vid[tx.vehicle_id]
                     existing_tx_map[(plate, tx.refuel_date, tx.refuel_time_str or "")] = tx
@@ -898,11 +989,16 @@ class SmartExcelSyncService:
                 inserted += 1
                 affected_plates.add(schema.plate_number)
                 if len(samples) < 8:
+                    km_lbl = (
+                        f"{schema.odometer_km:.0f} km"
+                        if schema.odometer_km is not None
+                        else "KM boş (birikimli)"
+                    )
                     samples.append(
                         DiffChangeSample(
                             action="INSERT",
                             key_label=f"{schema.plate_number} ({schema.refuel_date.isoformat()})",
-                            summary_tr=f"Yeni ikmal: {schema.volume_m3} m³ · Sayaç: {schema.odometer_km:.0f} km",
+                            summary_tr=f"Yeni ikmal: {schema.volume_m3} m³ · Sayaç: {km_lbl}",
                         )
                     )
                 if not dry_run:
@@ -910,22 +1006,29 @@ class SmartExcelSyncService:
                         CngTransaction(
                             batch_id=batch_id,
                             vehicle_id=all_vehicles[schema.plate_number].id,
-                            row_fingerprint=compute_cng_fingerprint(schema)
-                            + f":{time.time_ns()}",
+                            row_fingerprint=compute_cng_fingerprint(schema) + f":{time.time_ns()}",
                             refuel_date=schema.refuel_date,
                             refuel_time_str=schema.refuel_time_str,
                             garage_name=schema.garage_name,
                             volume_m3=schema.volume_m3,
-                            odometer_km=schema.odometer_km,
-                            odometer_status=OdometerStatus.INITIAL.value,
+                            odometer_km=(
+                                schema.odometer_km if schema.odometer_km is not None else 0.0
+                            ),
+                            odometer_status=(
+                                OdometerStatus.MISSING_ODOMETER.value
+                                if schema.odometer_km is None
+                                else OdometerStatus.INITIAL.value
+                            ),
                             unit_price_tl=schema.unit_price_tl,
                             route_code=schema.route_code,
                             extra_attrs_json=self._json_safe(extra),
                         )
                     )
             else:
+                new_km_val = schema.odometer_km if schema.odometer_km is not None else 0.0
+                old_km_val = existing_tx.odometer_km if existing_tx.odometer_km is not None else 0.0
                 vol_diff = abs(existing_tx.volume_m3 - schema.volume_m3) > 1e-3
-                km_diff = abs(existing_tx.odometer_km - schema.odometer_km) > 1e-2
+                km_diff = abs(old_km_val - new_km_val) > 1e-2
                 gar_diff = existing_tx.garage_name != schema.garage_name
 
                 if not (vol_diff or km_diff or gar_diff):
@@ -937,11 +1040,11 @@ class SmartExcelSyncService:
                     if vol_diff:
                         diff_parts.append(f"m³: {existing_tx.volume_m3} → {schema.volume_m3}")
                     if km_diff:
-                        diff_parts.append(
-                            f"Sayaç: {existing_tx.odometer_km:.0f} → {schema.odometer_km:.0f} km"
-                        )
+                        diff_parts.append(f"Sayaç: {old_km_val:.0f} → {new_km_val:.0f} km")
                     if gar_diff:
-                        diff_parts.append(f"Garaj: {existing_tx.garage_name} → {schema.garage_name}")
+                        diff_parts.append(
+                            f"Garaj: {existing_tx.garage_name} → {schema.garage_name}"
+                        )
 
                     if len(samples) < 8:
                         samples.append(
@@ -953,7 +1056,7 @@ class SmartExcelSyncService:
                         )
                     if not dry_run:
                         existing_tx.volume_m3 = schema.volume_m3
-                        existing_tx.odometer_km = schema.odometer_km
+                        existing_tx.odometer_km = new_km_val
                         existing_tx.garage_name = schema.garage_name
                         existing_tx.unit_price_tl = schema.unit_price_tl
                         existing_tx.route_code = schema.route_code
@@ -967,16 +1070,20 @@ class SmartExcelSyncService:
             for i in range(0, len(aff_vids), 800):
                 sub_v = aff_vids[i : i + 800]
                 part = (
-                    await self._session.execute(
-                        select(CngTransaction)
-                        .where(CngTransaction.vehicle_id.in_(sub_v))
-                        .order_by(
-                            CngTransaction.vehicle_id.asc(),
-                            CngTransaction.refuel_date.asc(),
-                            CngTransaction.id.asc(),
+                    (
+                        await self._session.execute(
+                            select(CngTransaction)
+                            .where(CngTransaction.vehicle_id.in_(sub_v))
+                            .order_by(
+                                CngTransaction.vehicle_id.asc(),
+                                CngTransaction.refuel_date.asc(),
+                                CngTransaction.id.asc(),
+                            )
                         )
                     )
-                ).scalars().all()
+                    .scalars()
+                    .all()
+                )
                 all_aff_txs.extend(part)
 
             inv_aff = {all_vehicles[p].id: p for p in affected_plates}
@@ -993,7 +1100,7 @@ class SmartExcelSyncService:
                             refuel_time_str=tx.refuel_time_str,
                             garage_name=tx.garage_name,
                             volume_m3=tx.volume_m3,
-                            odometer_km=tx.odometer_km,
+                            odometer_km=(None if tx.odometer_km <= 0.0 else tx.odometer_km),
                         ),
                         tx.extra_attrs_json,
                     )
@@ -1031,10 +1138,19 @@ class SmartExcelSyncService:
             if batch_obj is not None:
                 batch_obj.valid_rows = inserted + updated
                 batch_obj.quarantined_rows = len(all_quar)
-                batch_obj.duplicate_rows_skipped = unchanged + in_file_dups
+                batch_obj.duplicate_rows_skipped = unchanged + in_file_dups + inactive_empty_count
                 batch_obj.duration_ms = elapsed
             await self._persist_quarantine(batch_id, SourceFileType.CNG_TRANSACTIONS, all_quar)
             await self._session.commit()
+
+        cng_missing_odo = sum(1 for _, s, _ in clean_items if s.odometer_km is None)
+        cng_rejected = sum(1 for q in all_quar if q.severity == QuarantineSeverity.REJECTED)
+        cng_isolated = sum(1 for q in all_quar if q.severity == QuarantineSeverity.ISOLATED_WARNING)
+        cng_q_counts = dict(Counter(q.error_code for q in all_quar))
+        cng_balanced = (
+            len(raw_rows)
+            == inserted + updated + unchanged + in_file_dups + inactive_empty_count + cng_rejected
+        )
 
         return SmartImportReportDTO(
             file_name=file_name,
@@ -1048,6 +1164,12 @@ class SmartExcelSyncService:
             quarantined_count=len(all_quar),
             duration_ms=elapsed,
             samples=samples,
+            inactive_empty_count=inactive_empty_count,
+            missing_odometer_preserved_count=cng_missing_odo,
+            rejected_quarantine_count=cng_rejected,
+            isolated_warning_count=cng_isolated,
+            row_accounting_balanced=cng_balanced,
+            quarantine_breakdown=cng_q_counts,
         )
 
     async def _sync_diesel(
@@ -1057,7 +1179,9 @@ class SmartExcelSyncService:
         dry_run: bool,
         t0: float,
     ) -> SmartImportReportDTO:
-        valid_rows, quarantined = validate_diesel_rows(raw_rows, self._settings)
+        valid_rows, quarantined, inactive_empty_count = validate_diesel_rows_detailed(
+            raw_rows, self._settings
+        )
 
         dedup_map: dict[tuple[str, str], tuple[int, DieselRawRowSchema, dict[str, Any]]] = {}
         for idx, schema, extra in valid_rows:
@@ -1100,12 +1224,16 @@ class SmartExcelSyncService:
             for i in range(0, len(existing_dsl_ids), 800):
                 sub_ids = existing_dsl_ids[i : i + 800]
                 rows = (
-                    await self._session.execute(
-                        select(DieselTransaction).where(
-                            DieselTransaction.vehicle_id.in_(sub_ids)
+                    (
+                        await self._session.execute(
+                            select(DieselTransaction).where(
+                                DieselTransaction.vehicle_id.in_(sub_ids)
+                            )
                         )
                     )
-                ).scalars().all()
+                    .scalars()
+                    .all()
+                )
                 for tx in rows:
                     plate = inv_vid[tx.vehicle_id]
                     ts_iso = (
@@ -1173,6 +1301,7 @@ class SmartExcelSyncService:
                     )
                 if not dry_run:
                     hr = schema.refuel_timestamp.hour
+                    has_clock = not bool(extra.get("missing_clock_time"))
                     self._session.add(
                         DieselTransaction(
                             batch_id=batch_id,
@@ -1183,7 +1312,7 @@ class SmartExcelSyncService:
                             station_name=schema.station_name,
                             volume_liters=schema.volume_liters,
                             hour_of_day=hr,
-                            is_night_refuel=(n_start <= hr < n_end),
+                            is_night_refuel=(has_clock and (n_start <= hr < n_end)),
                             odometer_km=schema.odometer_km,
                             unit_price_tl=schema.unit_price_tl,
                             route_code=schema.route_code,
@@ -1231,16 +1360,20 @@ class SmartExcelSyncService:
             for i in range(0, len(aff_vids), 800):
                 sub_v = aff_vids[i : i + 800]
                 part = (
-                    await self._session.execute(
-                        select(DieselTransaction)
-                        .where(DieselTransaction.vehicle_id.in_(sub_v))
-                        .order_by(
-                            DieselTransaction.vehicle_id.asc(),
-                            DieselTransaction.refuel_timestamp.asc(),
-                            DieselTransaction.id.asc(),
+                    (
+                        await self._session.execute(
+                            select(DieselTransaction)
+                            .where(DieselTransaction.vehicle_id.in_(sub_v))
+                            .order_by(
+                                DieselTransaction.vehicle_id.asc(),
+                                DieselTransaction.refuel_timestamp.asc(),
+                                DieselTransaction.id.asc(),
+                            )
                         )
                     )
-                ).scalars().all()
+                    .scalars()
+                    .all()
+                )
                 all_aff_txs.extend(part)
 
             last_by_vid: dict[int, datetime] = {}
@@ -1250,7 +1383,11 @@ class SmartExcelSyncService:
                     tx.prev_refuel_timestamp = None
                     tx.delta_hours = None
                 else:
-                    t_c = tx.refuel_timestamp if tx.refuel_timestamp.tzinfo else tx.refuel_timestamp.replace(tzinfo=UTC)
+                    t_c = (
+                        tx.refuel_timestamp
+                        if tx.refuel_timestamp.tzinfo
+                        else tx.refuel_timestamp.replace(tzinfo=UTC)
+                    )
                     t_p = prev_dt if prev_dt.tzinfo else prev_dt.replace(tzinfo=UTC)
                     tx.prev_refuel_timestamp = prev_dt
                     tx.delta_hours = round((t_c - t_p).total_seconds() / 3600.0, 3)
@@ -1272,10 +1409,22 @@ class SmartExcelSyncService:
             if batch_obj is not None:
                 batch_obj.valid_rows = inserted + updated
                 batch_obj.quarantined_rows = len(quarantined)
-                batch_obj.duplicate_rows_skipped = unchanged + in_file_dups
+                batch_obj.duplicate_rows_skipped = unchanged + in_file_dups + inactive_empty_count
                 batch_obj.duration_ms = elapsed
-            await self._persist_quarantine(batch_id, SourceFileType.DIESEL_TRANSACTIONS, quarantined)
+            await self._persist_quarantine(
+                batch_id, SourceFileType.DIESEL_TRANSACTIONS, quarantined
+            )
             await self._session.commit()
+
+        dsl_rejected = sum(1 for q in quarantined if q.severity == QuarantineSeverity.REJECTED)
+        dsl_isolated = sum(
+            1 for q in quarantined if q.severity == QuarantineSeverity.ISOLATED_WARNING
+        )
+        dsl_q_counts = dict(Counter(q.error_code for q in quarantined))
+        dsl_balanced = (
+            len(raw_rows)
+            == inserted + updated + unchanged + in_file_dups + inactive_empty_count + dsl_rejected
+        )
 
         return SmartImportReportDTO(
             file_name=file_name,
@@ -1289,6 +1438,12 @@ class SmartExcelSyncService:
             quarantined_count=len(quarantined),
             duration_ms=elapsed,
             samples=samples,
+            inactive_empty_count=inactive_empty_count,
+            missing_odometer_preserved_count=0,
+            rejected_quarantine_count=dsl_rejected,
+            isolated_warning_count=dsl_isolated,
+            row_accounting_balanced=dsl_balanced,
+            quarantine_breakdown=dsl_q_counts,
         )
 
     @staticmethod

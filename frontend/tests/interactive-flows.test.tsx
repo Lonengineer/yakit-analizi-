@@ -81,8 +81,9 @@ describe('Paket 3 — Kesintisiz Etkileşimler, Isı Haritası ve Ctrl+K Arama T
 
     expect(await screen.findByText('ARC_20C30F')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByText('Anomali'));
-    expect(onAnomaly).toHaveBeenCalledWith('CNG', 55);
+    expect(screen.queryByRole('button', { name: /Anomali/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'İncele' }));
+    expect(onDossier).toHaveBeenCalledWith(55);
   });
 
   it('24 Saatlik İstasyon Isı Haritasında hücre tıklanınca gece vardiya uyarısı ve litre özeti açılır', async () => {

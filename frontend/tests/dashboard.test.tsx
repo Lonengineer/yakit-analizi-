@@ -68,10 +68,13 @@ describe('Kurumsal Arayüz Bileşen ve Sanal Tablo Testleri', () => {
     expect(screen.getByText('+0.420')).toBeInTheDocument();
   });
 
-  it('CNG ve Motorin için 5 katmanlı algoritma konseyi meta tanımlarını eksiksiz içerir', () => {
-    expect(CNG_DETECTORS).toHaveLength(5);
+  it('CNG (6 katman) ve Motorin (5 katman) için algoritma konseyi meta tanımlarını eksiksiz içerir', () => {
+    expect(CNG_DETECTORS).toHaveLength(6);
     expect(DIESEL_DETECTORS).toHaveLength(5);
     expect(CNG_DETECTORS.map((d) => d.key)).toContain('CUSUM_PERSISTENT_SHIFT');
+    expect(CNG_DETECTORS.map((d) => d.key)).toContain('CHRONIC_PEER_OUTLIER');
+    expect(DIESEL_DETECTORS.map((d) => d.key)).toContain('TANK_CAPACITY_OVERFILL');
+    expect(DIESEL_DETECTORS.map((d) => d.key)).not.toContain('STATION_EXCESS_VOLUME');
     expect(DIESEL_DETECTORS.map((d) => d.key)).toContain('EWMA_FREQUENCY_DRIFT');
   });
 });

@@ -6,6 +6,17 @@ export default defineConfig({
   base: './',
   build: {
     sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined;
+          if (id.includes('/recharts/') || id.includes('/d3-') || id.includes('/victory-vendor/')) {
+            return 'vendor-charts';
+          }
+          return 'vendor-core';
+        },
+      },
+    },
   },
   plugins: [react()],
   server: {

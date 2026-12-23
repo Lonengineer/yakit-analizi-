@@ -228,6 +228,12 @@ export interface SmartImportReport {
   sheets_detected: SheetDetectionInfo[];
   column_mappings: ColumnMappingInfo[];
   new_extra_columns: string[];
+  inactive_empty_count?: number;
+  missing_odometer_preserved_count?: number;
+  rejected_quarantine_count?: number;
+  isolated_warning_count?: number;
+  row_accounting_balanced?: boolean;
+  quarantine_breakdown?: Record<string, number>;
 }
 
 export interface WorkspaceExcelFile {
@@ -458,4 +464,27 @@ export interface ExecutiveIntelligenceResponse {
   tank_envelope_findings: TankEnvelopeFinding[];
   seasonal_waves: SeasonalWavePoint[];
   action_attributions: VehicleActionAttribution[];
+}
+
+export interface IngestionBatchHistory {
+  id: number;
+  file_name: string;
+  source_type: string;
+  status: string;
+  total_rows: number;
+  valid_rows: number;
+  quarantined_rows: number;
+  duplicate_rows_skipped: number;
+  duration_ms: number;
+  ingested_at: string;
+}
+
+export interface StorageInfo {
+  storage_mode: string;
+  db_file_name: string;
+  db_size_kb: number;
+  wal_enabled: boolean;
+  total_batches: number;
+  total_vehicles: number;
+  persistent_location_tr: string;
 }

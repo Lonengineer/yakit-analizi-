@@ -1,12 +1,10 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import { useQuery } from '@tanstack/react-query';
 import {
-  Activity,
   AlertOctagon,
   Bus,
   Database,
-  FileBarChart2,
   FlaskConical,
   LayoutDashboard,
   Lock,
@@ -14,7 +12,6 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   RotateCcw,
-  Scale,
   Search,
   Settings2,
   Sun,
@@ -32,20 +29,20 @@ import { TimeRangeCapsule } from './components/TimeRangeCapsule';
 import { ThemeProvider, useTheme } from './lib/ThemeContext';
 import { TimeFilterProvider, useTimeFilter } from './lib/TimeFilterContext';
 import { OverviewDashboard } from './features/OverviewDashboard';
-import { FleetCommandView } from './features/FleetCommandView';
-import { AnomalyWorkbenchView } from './features/AnomalyWorkbenchView';
-import { ForensicsAndHeatmapView } from './features/ForensicsAndHeatmapView';
-import { DataCenterView } from './features/DataCenterView';
-import { ExecutiveReportView } from './features/ExecutiveReportView';
 
-type NavSection = 'overview' | 'fleet' | 'anomaly' | 'forensics' | 'executive' | 'datacenter';
+const FleetCommandView = lazy(() =>
+  import('./features/FleetCommandView').then((m) => ({ default: m.FleetCommandView }))
+);
+const DataCenterView = lazy(() =>
+  import('./features/DataCenterView').then((m) => ({ default: m.DataCenterView }))
+);
+
+type NavSection = 'overview' | 'fleet' | 'datacenter';
+type FleetStatusFilter = 'ALL' | 'INSPECTION_RECOMMENDED' | 'WATCHLIST' | 'NORMAL';
 
 const SECTION_TITLES: Record<Exclude<NavSection, 'overview'>, string> = {
-  fleet: 'Tüm Otobüsler',
-  anomaly: 'Yakıt Anomali Tespiti',
-  forensics: 'Adli Denetim ve İstasyon Analizi',
-  executive: 'Yönetici Karar ve Sürdürülebilirlik Raporu',
-  datacenter: 'Filo ve Veri Aktarımı',
+  fleet: 'Otobüsler',
+  datacenter: 'Veri Merkezi ve Denetim',
 };
 
 function SidebarTooltip({
@@ -78,9 +75,8 @@ function AppShell(): React.ReactElement {
   const { theme, toggleTheme } = useTheme();
   const { timeWindow, setDatasetBounds, activeRangeLabelTR } = useTimeFilter();
   const [section, setSection] = useState<NavSection>('overview');
-  const [workbenchFuel, setWorkbenchFuel] = useState<FuelType>('CNG');
-  const [workbenchSeverityFilter, setWorkbenchSeverityFilter] = useState<string>('ALL');
-  const [focusedAnomalyVehicleId, setFocusedAnomalyVehicleId] = useState<number | null>(null);
+  const [fleetFuelFilter, setFleetFuelFilter] = useState<'ALL' | FuelType>('ALL');
+  const [fleetStatusFilter, setFleetStatusFilter] = useState<FleetStatusFilter>('ALL');
   const [focusedDossierVehicleId, setFocusedDossierVehicleId] = useState<number | null>(null);
   const [focusCounter, setFocusCounter] = useState<number>(0);
   const [paletteOpen, setPaletteOpen] = useState<boolean>(false);
@@ -174,7 +170,6 @@ function AppShell(): React.ReactElement {
     }
   }, [ov?.min_data_date, ov?.max_data_date, setDatasetBounds]);
 
-  const totalAnoms = (ov?.cng_anomalies_count ?? 0) + (ov?.diesel_anomalies_count ?? 0);
   const isDesktopApp = typeof window !== 'undefined' && Boolean(window.desktopBridge?.isDesktop);
   const showTestStudio = !(typeof window !== 'undefined' && window.desktopBridge?.isStandalone);
 
@@ -209,30 +204,13 @@ function AppShell(): React.ReactElement {
     },
     {
       id: 'fleet',
-      label: 'Tüm Otobüsler',
+      label: 'Otobüsler',
       icon: <Bus className="w-4 h-4" />,
       badge: (ov?.total_vehicles ?? 0) > 0 ? ov?.total_vehicles : undefined,
     },
     {
-      id: 'anomaly',
-      label: 'Yakıt Anomali Tespiti',
-      icon: <Activity className="w-4 h-4" />,
-      badge: totalAnoms > 0 ? totalAnoms : undefined,
-    },
-    {
-      id: 'forensics',
-      label: 'Adli Denetim & İstasyon',
-      icon: <Scale className="w-4 h-4" />,
-      badge: (ov?.benford_suspect_count ?? 0) > 0 ? ov?.benford_suspect_count : undefined,
-    },
-    {
-      id: 'executive',
-      label: 'Yönetici & Ek Analiz Raporu',
-      icon: <FileBarChart2 className="w-4 h-4" />,
-    },
-    {
       id: 'datacenter',
-      label: 'Filo & Veri Aktarımı',
+      label: 'Veri Merkezi ve Denetim',
       icon: <Database className="w-4 h-4" />,
     },
   ];
@@ -256,15 +234,15 @@ function AppShell(): React.ReactElement {
               }`}
             >
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-8 h-8 rounded-lg bg-[var(--accent-primary)] flex items-center justify-center shrink-0">
-                  <Bus className="w-4 h-4 text-[var(--accent-primary-fg)] stroke-[2.2]" />
+                <div className="w-8 h-8 rounded-lg sidebar-brand-badge flex items-center justify-center shrink-0">
+                  <Bus className="w-4 h-4 stroke-[2.2]" />
                 </div>
                 {!sidebarCollapsed && (
                   <div className="min-w-0">
-                    <div className="text-xs font-bold tracking-tight text-[var(--text-primary)] truncate">
+                    <div className="text-xs font-bold tracking-tight text-[var(--sidebar-text-strong)] truncate">
                       Filo Yakıt Analizi
                     </div>
-                    <div className="text-[11px] text-[var(--text-muted)] truncate">
+                    <div className="text-[11px] text-[var(--sidebar-text-muted)] truncate">
                       Belediye Filo Ekibi
                     </div>
                   </div>
@@ -280,7 +258,7 @@ function AppShell(): React.ReactElement {
                   onClick={toggleSidebar}
                   data-testid="sidebar-collapse-toggle"
                   aria-label={sidebarCollapsed ? 'Menüyü Genişlet' : 'Menüyü Daralt'}
-                  className="p-1.5 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition shrink-0"
+                  className="p-1.5 rounded-md text-[var(--sidebar-text)] hover:text-[var(--sidebar-text-strong)] hover:bg-[var(--sidebar-hover)] transition shrink-0"
                 >
                   {sidebarCollapsed ? (
                     <PanelLeftOpen className="w-4 h-4" />
@@ -300,14 +278,14 @@ function AppShell(): React.ReactElement {
                 aria-label="Plaka veya Hat Ara (Ctrl+K)"
                 className={`w-full ${
                   sidebarCollapsed ? 'p-2 justify-center' : 'px-2.5 py-2 justify-between'
-                } control-input hover:border-[var(--accent-primary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center text-xs transition`}
+                } sidebar-control-btn flex items-center text-xs`}
               >
                 <span className="inline-flex items-center gap-2 min-w-0">
-                  <Search className="w-3.5 h-3.5 text-[var(--accent-ink)] shrink-0" />
+                  <Search className="w-3.5 h-3.5 text-[var(--sidebar-indicator)] shrink-0" />
                   {!sidebarCollapsed && <span className="truncate">Plaka veya Hat Ara...</span>}
                 </span>
                 {!sidebarCollapsed && (
-                  <kbd className="px-1.5 py-0.5 text-[10px] font-mono rounded surface-subtle text-[var(--text-muted)] shrink-0">
+                  <kbd className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-[var(--sidebar-bg)] text-[var(--sidebar-text-muted)] border border-[var(--sidebar-border)] shrink-0">
                     Ctrl+K
                   </kbd>
                 )}
@@ -325,23 +303,23 @@ function AppShell(): React.ReactElement {
                       aria-label={item.label}
                       aria-current={active ? 'page' : undefined}
                       onClick={() => {
-                        if (item.id === 'anomaly') {
-                          setWorkbenchSeverityFilter('ALL');
+                        if (item.id === 'fleet') {
+                          setFleetFuelFilter('ALL');
+                          setFleetStatusFilter('ALL');
+                          setFocusedDossierVehicleId(null);
                         }
                         setSection(item.id);
                       }}
                       className={`w-full text-left ${
                         sidebarCollapsed ? 'p-2.5 justify-center' : 'px-2.5 py-2 justify-between'
-                      } flex items-center gap-2 ${
-                        active ? 'nav-item nav-item-active liquid-nav-item-active' : 'nav-item'
-                      }`}
+                      } flex items-center gap-2 ${active ? 'nav-item nav-item-active' : 'nav-item'}`}
                     >
                       <span className="flex items-center gap-2.5 min-w-0">
                         <span
                           className={
                             active
-                              ? 'text-[var(--accent-ink)] shrink-0'
-                              : 'text-[var(--text-muted)] shrink-0'
+                              ? 'text-[var(--sidebar-indicator)] shrink-0'
+                              : 'text-[var(--sidebar-text-muted)] shrink-0'
                           }
                         >
                           {item.icon}
@@ -351,13 +329,7 @@ function AppShell(): React.ReactElement {
                         )}
                       </span>
                       {!sidebarCollapsed && item.badge !== undefined && (
-                        <span
-                          className={`px-1.5 py-0.5 text-[10px] font-mono font-semibold rounded tabular-nums ${
-                            item.id === 'anomaly'
-                              ? 'badge-critical'
-                              : 'surface-subtle text-[var(--text-secondary)]'
-                          }`}
-                        >
+                        <span className="px-1.5 py-0.5 text-[10px] font-mono font-semibold rounded tabular-nums bg-[var(--sidebar-surface)] text-[var(--sidebar-text)] border border-[var(--sidebar-border)]">
                           {item.badge}
                         </span>
                       )}
@@ -375,7 +347,7 @@ function AppShell(): React.ReactElement {
             onReplaySplash={() => setSplashOpen(true)}
           />
 
-          <div className="p-2.5 border-t border-[var(--border-subtle)] space-y-1.5">
+          <div className="p-2.5 border-t border-[var(--sidebar-border)] space-y-1.5">
             {showTestStudio && (
               <SidebarTooltip enabled={sidebarCollapsed} label="Test ve Tutarlılık Stüdyosu">
                 <button
@@ -384,7 +356,7 @@ function AppShell(): React.ReactElement {
                   aria-label="Test ve Tutarlılık Stüdyosu"
                   className={`w-full ${
                     sidebarCollapsed ? 'p-2 justify-center' : 'px-2.5 py-1.5 justify-start'
-                  } rounded-md text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition flex items-center gap-2`}
+                  } rounded-md text-[11px] font-medium text-[var(--sidebar-text-muted)] hover:text-[var(--sidebar-text-strong)] hover:bg-[var(--sidebar-hover)] transition flex items-center gap-2`}
                 >
                   <FlaskConical className="w-3.5 h-3.5 shrink-0" />
                   {!sidebarCollapsed && (
@@ -400,10 +372,12 @@ function AppShell(): React.ReactElement {
               } pt-0.5`}
             >
               {!sidebarCollapsed && (
-                <span className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-muted)] truncate">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-primary)] shrink-0" />
+                <span className="inline-flex items-center gap-1.5 text-[11px] text-[var(--sidebar-text-muted)] truncate">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--sidebar-indicator)] shrink-0" />
                   {isDesktopApp ? 'Masaüstü (.exe)' : 'Yerel Oturum'}
-                  {isDesktopApp && <Lock className="w-3 h-3 text-[var(--accent-ink)] shrink-0" />}
+                  {isDesktopApp && (
+                    <Lock className="w-3 h-3 text-[var(--sidebar-text-muted)] shrink-0" />
+                  )}
                 </span>
               )}
 
@@ -417,7 +391,7 @@ function AppShell(): React.ReactElement {
                     data-testid="sidebar-theme-toggle"
                     aria-label={theme === 'light' ? 'Koyu temaya geç' : 'Açık temaya geç'}
                     onClick={toggleTheme}
-                    className="p-1.5 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition"
+                    className="p-1.5 rounded-md text-[var(--sidebar-text)] hover:text-[var(--sidebar-text-strong)] hover:bg-[var(--sidebar-hover)] transition"
                   >
                     {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
                   </button>
@@ -432,7 +406,7 @@ function AppShell(): React.ReactElement {
                       e.stopPropagation();
                       setSettingsOpen((prev) => !prev);
                     }}
-                    className="p-1.5 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition"
+                    className="p-1.5 rounded-md text-[var(--sidebar-text)] hover:text-[var(--sidebar-text-strong)] hover:bg-[var(--sidebar-hover)] transition"
                   >
                     <Settings2 className="w-4 h-4" />
                   </button>
@@ -487,96 +461,66 @@ function AppShell(): React.ReactElement {
                 onCngPriceChange={setCngUnitPrice}
                 onDieselPriceChange={setDieselUnitPrice}
                 onInspectPriorityRecords={(preferredFuel) => {
-                  const targetFuel =
-                    preferredFuel ??
-                    ((ov?.cng_anomalies_count ?? 0) >= (ov?.diesel_anomalies_count ?? 0)
-                      ? 'CNG'
-                      : 'DIESEL');
-                  setWorkbenchFuel(targetFuel);
-                  setFocusedAnomalyVehicleId(null);
-                  setWorkbenchSeverityFilter(
-                    (ov?.critical_anomalies_count ?? 0) > 0 ? 'CRITICAL' : 'ALL'
-                  );
+                  setFleetFuelFilter(preferredFuel ?? 'ALL');
+                  setFleetStatusFilter('INSPECTION_RECOMMENDED');
+                  setFocusedDossierVehicleId(null);
                   setFocusCounter((c) => c + 1);
-                  setSection('anomaly');
+                  setSection('fleet');
                 }}
                 onNavigateAnomaly={(fuel, vehicleId) => {
-                  setWorkbenchFuel(fuel);
-                  setFocusedAnomalyVehicleId(vehicleId ?? null);
-                  setWorkbenchSeverityFilter('ALL');
+                  setFleetFuelFilter(fuel);
+                  setFleetStatusFilter('ALL');
+                  setFocusedDossierVehicleId(vehicleId ?? null);
                   setFocusCounter((c) => c + 1);
-                  setSection('anomaly');
+                  setSection('fleet');
                 }}
                 onOpenVehicleDossier={(vid) => {
+                  setFleetFuelFilter('ALL');
+                  setFleetStatusFilter('ALL');
                   setFocusedDossierVehicleId(vid);
                   setFocusCounter((c) => c + 1);
                   setSection('fleet');
                 }}
-                onNavigateFleet={() => {
+                onNavigateFleet={(fuel) => {
+                  setFleetFuelFilter(fuel ?? 'ALL');
+                  setFleetStatusFilter('ALL');
                   setFocusedDossierVehicleId(null);
+                  setFocusCounter((c) => c + 1);
                   setSection('fleet');
                 }}
-                onNavigateForensics={() => setSection('forensics')}
-                onNavigateExecutiveReport={() => setSection('executive')}
+                onNavigateDataCenter={() => setSection('datacenter')}
               />
             )}
 
             {section === 'fleet' && (
-              <FleetCommandView
-                initialDossierVehicleId={focusedDossierVehicleId}
-                focusKey={focusCounter}
-                onOpenAnomalyForFuel={(fuel, vehicleId) => {
-                  setWorkbenchFuel(fuel);
-                  setFocusedAnomalyVehicleId(vehicleId ?? null);
-                  setWorkbenchSeverityFilter('ALL');
-                  setFocusCounter((c) => c + 1);
-                  setSection('anomaly');
-                }}
-                onOpenDataCenter={() => setSection('datacenter')}
-              />
+              <Suspense
+                fallback={
+                  <div className="surface-card p-10 text-center text-xs text-[var(--text-muted)]">
+                    Otobüsler yükleniyor...
+                  </div>
+                }
+              >
+                <FleetCommandView
+                  initialFuelFilter={fleetFuelFilter}
+                  initialStatusFilter={fleetStatusFilter}
+                  initialDossierVehicleId={focusedDossierVehicleId}
+                  focusKey={focusCounter}
+                  onOpenDataCenter={() => setSection('datacenter')}
+                />
+              </Suspense>
             )}
 
-            {section === 'anomaly' && (
-              <AnomalyWorkbenchView
-                initialFuelType={workbenchFuel}
-                initialVehicleId={focusedAnomalyVehicleId}
-                initialSeverityFilter={workbenchSeverityFilter}
-                focusKey={focusCounter}
-              />
+            {section === 'datacenter' && (
+              <Suspense
+                fallback={
+                  <div className="surface-card p-10 text-center text-xs text-[var(--text-muted)]">
+                    Veri Merkezi yükleniyor...
+                  </div>
+                }
+              >
+                <DataCenterView />
+              </Suspense>
             )}
-
-            {section === 'forensics' && (
-              <ForensicsAndHeatmapView
-                onNavigateDieselAnomalies={() => {
-                  setWorkbenchFuel('DIESEL');
-                  setFocusedAnomalyVehicleId(null);
-                  setWorkbenchSeverityFilter('ALL');
-                  setSection('anomaly');
-                }}
-              />
-            )}
-
-            {section === 'executive' && (
-              <ExecutiveReportView
-                overview={ov}
-                cngPrice={cngUnitPrice}
-                dieselPrice={dieselUnitPrice}
-                onOpenVehicleDossier={(vid) => {
-                  setFocusedDossierVehicleId(vid);
-                  setFocusCounter((c) => c + 1);
-                  setSection('fleet');
-                }}
-                onNavigateAnomaly={(fuel, vid) => {
-                  setWorkbenchFuel(fuel);
-                  setFocusedAnomalyVehicleId(vid ?? null);
-                  setWorkbenchSeverityFilter('ALL');
-                  setFocusCounter((c) => c + 1);
-                  setSection('anomaly');
-                }}
-              />
-            )}
-
-            {section === 'datacenter' && <DataCenterView />}
           </div>
         </main>
 
@@ -601,23 +545,20 @@ function AppShell(): React.ReactElement {
           open={paletteOpen}
           onClose={() => setPaletteOpen(false)}
           onSelectSection={(target, fuel) => {
-            if (fuel) setWorkbenchFuel(fuel);
-            setFocusedAnomalyVehicleId(null);
+            if (target === 'fleet') {
+              setFleetFuelFilter(fuel ?? 'ALL');
+              setFleetStatusFilter('ALL');
+            }
             setFocusedDossierVehicleId(null);
-            setWorkbenchSeverityFilter('ALL');
+            setFocusCounter((c) => c + 1);
             setSection(target);
           }}
           onOpenVehicleDossier={(vid) => {
+            setFleetFuelFilter('ALL');
+            setFleetStatusFilter('ALL');
             setFocusedDossierVehicleId(vid);
             setFocusCounter((c) => c + 1);
             setSection('fleet');
-          }}
-          onOpenVehicleAnomaly={(fuel, vid) => {
-            setWorkbenchFuel(fuel);
-            setFocusedAnomalyVehicleId(vid);
-            setWorkbenchSeverityFilter('ALL');
-            setFocusCounter((c) => c + 1);
-            setSection('anomaly');
           }}
         />
       </div>

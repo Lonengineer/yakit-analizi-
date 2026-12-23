@@ -24,6 +24,7 @@ interface VirtualDataTableProps<TData> {
   exportFileName?: string;
   onRowClick?: (row: TData) => void;
   selectedRowPredicate?: (row: TData) => boolean;
+  rowClassName?: (row: TData) => string;
 }
 
 export function VirtualDataTable<TData>({
@@ -35,6 +36,7 @@ export function VirtualDataTable<TData>({
   exportFileName = 'filo_analitik_kayitlar.csv',
   onRowClick,
   selectedRowPredicate,
+  rowClassName,
 }: VirtualDataTableProps<TData>): React.ReactElement {
   const [sorting, setSorting] = React.useState<SortingState>([]);
   const parentRef = useRef<HTMLDivElement | null>(null);
@@ -169,7 +171,11 @@ export function VirtualDataTable<TData>({
                     }
                     className={`border-b border-[var(--border-subtle)] transition-colors ${
                       onRowClick ? 'cursor-pointer' : ''
-                    } ${isSelected ? 'bg-[var(--bg-selected)]' : 'hover:bg-[var(--bg-hover)]'}`}
+                    } ${
+                      isSelected
+                        ? 'bg-[var(--bg-selected)]'
+                        : `${rowClassName ? rowClassName(row.original) : ''} hover:bg-[var(--bg-hover)]`
+                    }`}
                   >
                     {row.getVisibleCells().map((cell) => {
                       const alignRight = isColumnRightAligned(
@@ -222,7 +228,11 @@ export function VirtualDataTable<TData>({
                     }
                     className={`border-b border-[var(--border-subtle)] transition-colors ${
                       onRowClick ? 'cursor-pointer' : ''
-                    } ${isSelected ? 'bg-[var(--bg-selected)]' : 'hover:bg-[var(--bg-hover)]'}`}
+                    } ${
+                      isSelected
+                        ? 'bg-[var(--bg-selected)]'
+                        : `${rowClassName ? rowClassName(row.original) : ''} hover:bg-[var(--bg-hover)]`
+                    }`}
                   >
                     {row.getVisibleCells().map((cell) => {
                       const alignRight = isColumnRightAligned(

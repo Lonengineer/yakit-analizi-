@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../src/App';
 import { apiClient } from '../src/api/client';
@@ -82,12 +82,18 @@ describe('Apple Liquid Glass, Gizli Tema Menüsü, Tekil Arama ve Detaylı İnce
     expect(screen.getAllByTestId('sidebar-command-trigger')).toHaveLength(1);
     expect(screen.getAllByTestId('global-time-filter-bar')).toHaveLength(1);
 
-    // 2. Varsayılan açık modda Adli Denetim sekmesine tıklanınca aktif Liquid Glass sınıfı uygulanır ve yazı kaybolmaz
+    // 2. Varsayılan açık modda Otobüsler sekmesine tıklanınca aktif sınıf uygulanır ve 3 ana sekme yer alır
     expect(document.documentElement.getAttribute('data-theme')).toBe('light');
-    const forensicsBtn = screen.getByText('Adli Denetim & İstasyon').closest('button')!;
-    fireEvent.click(forensicsBtn);
-    expect(forensicsBtn.className).toContain('liquid-nav-item-active');
-    expect(screen.getByText('Adli Denetim & İstasyon')).toBeVisible();
+    const sidebarNav = within(screen.getByTestId('app-sidebar'));
+    expect(sidebarNav.getByText('Genel Bakış')).toBeVisible();
+    expect(sidebarNav.getByText('Otobüsler')).toBeVisible();
+    expect(sidebarNav.getByText('Veri Merkezi ve Denetim')).toBeVisible();
+    expect(sidebarNav.queryByText('Adli Denetim & İstasyon')).not.toBeInTheDocument();
+
+    const fleetBtn = sidebarNav.getByText('Otobüsler').closest('button')!;
+    fireEvent.click(fleetBtn);
+    expect(fleetBtn.className).toContain('nav-item-active');
+    expect(sidebarNav.getByText('Otobüsler')).toBeVisible();
 
     // 3. Sol alttaki gizli ayarlar butonu ile Koyu Cam temasına geçiş
     fireEvent.click(screen.getByTestId('sidebar-settings-trigger'));
@@ -175,8 +181,15 @@ describe('Apple Liquid Glass, Gizli Tema Menüsü, Tekil Arama ve Detaylı İnce
       expect(screen.getByText('ARC_9001')).toBeInTheDocument();
     });
 
-    expect(screen.getByTestId('fleet-inspect-btn-11')).toHaveTextContent('Detaylı İncele');
+    expect(screen.getByTestId('fleet-inspect-btn-11')).toHaveTextContent('İncele');
+    expect(screen.getByTestId('fleet-fuel-all')).toBeInTheDocument();
+    expect(screen.getByTestId('fleet-fuel-cng')).toBeInTheDocument();
+    expect(screen.getByTestId('fleet-fuel-diesel')).toBeInTheDocument();
     expect(screen.getByTestId('virtual-table-csv-export')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('fleet-layout-grid'));
+    expect(screen.getByTestId('fleet-cards-grid')).toBeInTheDocument();
+    expect(screen.getByTestId('fleet-card-11')).toBeInTheDocument();
   });
 
   it('AnomalyWorkbenchView algoritma/uzlaşı çipleri ve otobüs bazlı Detaylı İncele akışını çalıştırır', async () => {
@@ -236,10 +249,10 @@ describe('Apple Liquid Glass, Gizli Tema Menüsü, Tekil Arama ve Detaylı İnce
       expect(screen.getByTestId('anomaly-bus-inspect-21')).toBeInTheDocument();
     });
 
-    // Detaylı İncele öncesinde özet kartta teknik model adları değil, sade Türkçe nedenler ve doğal faktör notu görünür
+    // Detaylı İncele öncesinde özet kartta teknik model adları veya iklim/klima varsayımları yer almaz
     expect(screen.getAllByText(/Ani Yüksek Tüketim/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText(/Kademeli Tüketim Artışı/i).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText(/Doğal Neden Olabilir:/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Doğal Neden Olabilir|klima|kalorifer/i)).not.toBeInTheDocument();
     expect(screen.queryByText('Shewhart 3σ SPC')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('rule-chip-SPC_3SIGMA_BREACH'));

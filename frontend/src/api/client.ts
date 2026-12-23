@@ -5,6 +5,7 @@ import type {
   ExecutiveIntelligenceResponse,
   FleetCommandCenterResponse,
   FuelType,
+  IngestionBatchHistory,
   OverviewKpi,
   PaginatedResponse,
   QuarantineItem,
@@ -13,6 +14,7 @@ import type {
   SmartImportReport,
   SourceFileType,
   StationHourCell,
+  StorageInfo,
   Vehicle360Dossier,
   VehicleDieselTimeline,
   VehicleItem,
@@ -226,4 +228,9 @@ export const apiClient = {
 
   getExecutiveIntelligence: (window?: DateWindowQuery) =>
     fetchJson<ExecutiveIntelligenceResponse>(withWindowQuery('/executive-intelligence', window)),
+
+  getIngestionBatches: (limit = 20) =>
+    fetchJson<IngestionBatchHistory[]>(`/ingestion/batches?limit=${limit}`),
+
+  getStorageInfo: () => fetchJson<StorageInfo>('/system/storage-info'),
 };

@@ -205,6 +205,45 @@ describe('Açıklamalı Grafik Bileşenleri (AnnotatedCngChart & AnnotatedDiesel
     expect(synced).toHaveTextContent('Kısa Süreli Alım (3,2 sa)');
     expect(synced).toHaveTextContent('3,2 saat sonra tekrar 215,0 L motorin alındı');
   });
+
+  it('grafik yakınlaştırma (+ / sıfırla) ve geniş pencerede büyütme kontrollerini çalıştırır', () => {
+    const cngPoints: SpcPoint[] = Array.from({ length: 12 }, (_, idx) => ({
+      tx_id: idx + 1,
+      refuel_date: `2026-11-${String(idx + 1).padStart(2, '0')}`,
+      odometer_km: 100000 + idx * 250,
+      delta_km: 250,
+      volume_m3: idx === 10 ? 150 : 95,
+      consumption_m3_per_100km: idx === 10 ? 60.0 : 38.0,
+      ewma_value: 39.0,
+      cusum_value: idx === 10 ? 5.2 : 0.4,
+      odometer_status: 'VALID',
+      anomaly_severity: idx === 10 ? 'CRITICAL' : undefined,
+      triggered_rules: idx === 10 ? ['SPC_3SIGMA_BREACH'] : [],
+    }));
+
+    renderWithProviders(
+      <AnnotatedCngChart
+        points={cngPoints}
+        baselineMean={38.0}
+        spcUcl={48.0}
+        cusumUcl={4.5}
+        mode="consumption"
+      />
+    );
+
+    expect(screen.getByTestId('chart-zoom-toolbar')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('chart-zoom-in-btn'));
+    expect(screen.getByTestId('chart-zoom-toolbar')).toHaveTextContent('Gösterilen:');
+    expect(screen.getByTestId('chart-zoom-reset-btn')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('chart-zoom-reset-btn'));
+    expect(screen.queryByTestId('chart-zoom-reset-btn')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('chart-expand-btn'));
+    expect(screen.getByTestId('chart-expanded-dialog')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('chart-expand-close-btn'));
+    expect(screen.queryByTestId('chart-expanded-dialog')).not.toBeInTheDocument();
+  });
 });
 
 describe('Yönetici Karar, İleri Analizler ve Sürdürülebilirlik Raporu (ExecutiveReportView)', () => {

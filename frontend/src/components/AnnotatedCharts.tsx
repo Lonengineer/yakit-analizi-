@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import * as Dialog from '@radix-ui/react-dialog';
 import {
   Area,
   Bar,
@@ -15,7 +16,19 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { AlertTriangle, CheckCircle2, Info, MousePointerClick } from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Info,
+  Maximize2,
+  MousePointerClick,
+  RotateCcw,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
 import type { DieselTimelinePoint, SpcPoint } from '../api/types';
 import {
   formatDateTR,
@@ -85,6 +98,328 @@ export function ChartReadingGuideStrip({
   );
 }
 
+interface ChartZoomState {
+  startIdx: number;
+  endIdx: number;
+  isZoomed: boolean;
+  canZoomIn: boolean;
+  canPanLeft: boolean;
+  canPanRight: boolean;
+  dragLowLocal: number | null;
+  dragHighLocal: number | null;
+  zoomIn: () => void;
+  zoomOut: () => void;
+  panLeft: () => void;
+  panRight: () => void;
+  resetZoom: () => void;
+  centerOnIndex: (globalIdx: number) => void;
+  beginDrag: (localIdx: number | null) => void;
+  updateDrag: (localIdx: number | null) => void;
+  commitDrag: () => boolean;
+}
+
+function useChartZoom(totalCount: number, selectedGlobalIdx: number): ChartZoomState {
+  const [zoomRange, setZoomRange] = useState<[number, number] | null>(null);
+  const [dragStartGlobal, setDragStartGlobal] = useState<number | null>(null);
+  const [dragEndGlobal, setDragEndGlobal] = useState<number | null>(null);
+
+  useEffect(() => {
+    setZoomRange(null);
+    setDragStartGlobal(null);
+    setDragEndGlobal(null);
+  }, [totalCount]);
+
+  const startIdx = zoomRange ? Math.max(0, Math.min(zoomRange[0], totalCount - 1)) : 0;
+  const endIdx = zoomRange
+    ? Math.max(startIdx, Math.min(zoomRange[1], totalCount - 1))
+    : Math.max(0, totalCount - 1);
+  const span = Math.max(1, endIdx - startIdx + 1);
+  const minSpan = Math.min(4, totalCount);
+  const isZoomed = zoomRange !== null && (startIdx > 0 || endIdx < totalCount - 1);
+  const canZoomIn = totalCount > 4 && span > minSpan;
+  const canPanLeft = startIdx > 0;
+  const canPanRight = endIdx < totalCount - 1;
+
+  const zoomIn = useCallback(() => {
+    if (totalCount <= 4) return;
+    const nextSpan = Math.max(minSpan, Math.round(span * 0.65));
+    if (nextSpan >= span) return;
+    const anchor =
+      selectedGlobalIdx >= startIdx && selectedGlobalIdx <= endIdx
+        ? selectedGlobalIdx
+        : Math.floor((startIdx + endIdx) / 2);
+    let lo = Math.max(0, anchor - Math.floor(nextSpan / 2));
+    let hi = lo + nextSpan - 1;
+    if (hi >= totalCount) {
+      hi = totalCount - 1;
+      lo = Math.max(0, hi - nextSpan + 1);
+    }
+    setZoomRange([lo, hi]);
+  }, [totalCount, minSpan, span, selectedGlobalIdx, startIdx, endIdx]);
+
+  const zoomOut = useCallback(() => {
+    if (!zoomRange) return;
+    const nextSpan = Math.min(totalCount, Math.max(span + 2, Math.round(span * 1.5)));
+    if (nextSpan >= totalCount) {
+      setZoomRange(null);
+      return;
+    }
+    const mid = Math.floor((startIdx + endIdx) / 2);
+    let lo = Math.max(0, mid - Math.floor(nextSpan / 2));
+    let hi = lo + nextSpan - 1;
+    if (hi >= totalCount) {
+      hi = totalCount - 1;
+      lo = Math.max(0, hi - nextSpan + 1);
+    }
+    setZoomRange([lo, hi]);
+  }, [zoomRange, totalCount, span, startIdx, endIdx]);
+
+  const panLeft = useCallback(() => {
+    if (startIdx <= 0) return;
+    const step = Math.max(1, Math.round(span * 0.35));
+    const lo = Math.max(0, startIdx - step);
+    const hi = lo + span - 1;
+    setZoomRange([lo, Math.min(totalCount - 1, hi)]);
+  }, [startIdx, span, totalCount]);
+
+  const panRight = useCallback(() => {
+    if (endIdx >= totalCount - 1) return;
+    const step = Math.max(1, Math.round(span * 0.35));
+    const hi = Math.min(totalCount - 1, endIdx + step);
+    const lo = Math.max(0, hi - span + 1);
+    setZoomRange([lo, hi]);
+  }, [endIdx, totalCount, span]);
+
+  const resetZoom = useCallback(() => {
+    setZoomRange(null);
+    setDragStartGlobal(null);
+    setDragEndGlobal(null);
+  }, []);
+
+  const centerOnIndex = useCallback(
+    (globalIdx: number) => {
+      if (!zoomRange) return;
+      if (globalIdx >= startIdx && globalIdx <= endIdx) return;
+      let lo = Math.max(0, globalIdx - Math.floor(span / 2));
+      let hi = lo + span - 1;
+      if (hi >= totalCount) {
+        hi = totalCount - 1;
+        lo = Math.max(0, hi - span + 1);
+      }
+      setZoomRange([lo, hi]);
+    },
+    [zoomRange, startIdx, endIdx, span, totalCount]
+  );
+
+  const beginDrag = useCallback(
+    (localIdx: number | null) => {
+      if (localIdx === null || localIdx < 0) return;
+      const g = Math.min(totalCount - 1, startIdx + localIdx);
+      setDragStartGlobal(g);
+      setDragEndGlobal(g);
+    },
+    [totalCount, startIdx]
+  );
+
+  const updateDrag = useCallback(
+    (localIdx: number | null) => {
+      if (dragStartGlobal === null || localIdx === null || localIdx < 0) return;
+      const g = Math.min(totalCount - 1, startIdx + localIdx);
+      setDragEndGlobal(g);
+    },
+    [dragStartGlobal, totalCount, startIdx]
+  );
+
+  const commitDrag = useCallback((): boolean => {
+    if (dragStartGlobal === null || dragEndGlobal === null) {
+      setDragStartGlobal(null);
+      setDragEndGlobal(null);
+      return false;
+    }
+    const lo = Math.min(dragStartGlobal, dragEndGlobal);
+    const hi = Math.max(dragStartGlobal, dragEndGlobal);
+    setDragStartGlobal(null);
+    setDragEndGlobal(null);
+    if (hi - lo >= 2) {
+      setZoomRange([lo, hi]);
+      return true;
+    }
+    return false;
+  }, [dragStartGlobal, dragEndGlobal]);
+
+  let dragLowLocal: number | null = null;
+  let dragHighLocal: number | null = null;
+  if (dragStartGlobal !== null && dragEndGlobal !== null && dragStartGlobal !== dragEndGlobal) {
+    dragLowLocal = Math.max(0, Math.min(dragStartGlobal, dragEndGlobal) - startIdx);
+    dragHighLocal = Math.min(span - 1, Math.max(dragStartGlobal, dragEndGlobal) - startIdx);
+  }
+
+  return {
+    startIdx,
+    endIdx,
+    isZoomed,
+    canZoomIn,
+    canPanLeft,
+    canPanRight,
+    dragLowLocal,
+    dragHighLocal,
+    zoomIn,
+    zoomOut,
+    panLeft,
+    panRight,
+    resetZoom,
+    centerOnIndex,
+    beginDrag,
+    updateDrag,
+    commitDrag,
+  };
+}
+
+function ChartZoomToolbar({
+  totalCount,
+  zoom,
+  riskyCount,
+  onJumpRisk,
+  allowExpand,
+  onExpand,
+}: {
+  totalCount: number;
+  zoom: ChartZoomState;
+  riskyCount: number;
+  onJumpRisk: (dir: -1 | 1) => void;
+  allowExpand: boolean;
+  onExpand: () => void;
+}): React.ReactElement | null {
+  if (totalCount === 0) return null;
+
+  return (
+    <div
+      data-testid="chart-zoom-toolbar"
+      className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg surface-subtle text-[11px]"
+    >
+      <span className="text-[var(--text-muted)] tabular-nums">
+        {zoom.isZoomed ? (
+          <>
+            Gösterilen:{' '}
+            <strong className="text-[var(--text-primary)] font-mono">
+              {zoom.startIdx + 1}–{zoom.endIdx + 1}
+            </strong>{' '}
+            / {totalCount} kayıt
+          </>
+        ) : (
+          'Yakınlaştırmak için grafikte alan sürükleyin veya + / - kullanın'
+        )}
+      </span>
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        {riskyCount > 1 && (
+          <div className="inline-flex items-center gap-0.5 mr-1">
+            <button
+              type="button"
+              data-testid="chart-prev-risk-btn"
+              onClick={() => onJumpRisk(-1)}
+              title="Önceki riskli nokta"
+              aria-label="Önceki riskli nokta"
+              className="btn-secondary px-2 py-1 text-[11px]"
+            >
+              <ChevronLeft className="w-3 h-3" />
+              <span>Risk</span>
+            </button>
+            <button
+              type="button"
+              data-testid="chart-next-risk-btn"
+              onClick={() => onJumpRisk(1)}
+              title="Sonraki riskli nokta"
+              aria-label="Sonraki riskli nokta"
+              className="btn-secondary px-2 py-1 text-[11px]"
+            >
+              <span>Risk</span>
+              <ChevronRight className="w-3 h-3" />
+            </button>
+          </div>
+        )}
+
+        {zoom.isZoomed && (
+          <>
+            <button
+              type="button"
+              data-testid="chart-pan-left-btn"
+              disabled={!zoom.canPanLeft}
+              onClick={zoom.panLeft}
+              aria-label="Sola kaydır"
+              title="Sola kaydır"
+              className="btn-secondary px-2 py-1"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              data-testid="chart-pan-right-btn"
+              disabled={!zoom.canPanRight}
+              onClick={zoom.panRight}
+              aria-label="Sağa kaydır"
+              title="Sağa kaydır"
+              className="btn-secondary px-2 py-1"
+            >
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </>
+        )}
+
+        <button
+          type="button"
+          data-testid="chart-zoom-in-btn"
+          disabled={!zoom.canZoomIn}
+          onClick={zoom.zoomIn}
+          aria-label="Grafiği yakınlaştır"
+          title="Yakınlaştır"
+          className="btn-secondary px-2 py-1"
+        >
+          <ZoomIn className="w-3.5 h-3.5 text-[var(--accent-ink)]" />
+        </button>
+
+        <button
+          type="button"
+          data-testid="chart-zoom-out-btn"
+          disabled={!zoom.isZoomed}
+          onClick={zoom.zoomOut}
+          aria-label="Grafiği uzaklaştır"
+          title="Uzaklaştır"
+          className="btn-secondary px-2 py-1"
+        >
+          <ZoomOut className="w-3.5 h-3.5" />
+        </button>
+
+        {zoom.isZoomed && (
+          <button
+            type="button"
+            data-testid="chart-zoom-reset-btn"
+            onClick={zoom.resetZoom}
+            className="btn-secondary px-2 py-1 text-[11px]"
+          >
+            <RotateCcw className="w-3 h-3" />
+            <span>Tümü</span>
+          </button>
+        )}
+
+        {allowExpand && (
+          <button
+            type="button"
+            data-testid="chart-expand-btn"
+            onClick={onExpand}
+            aria-label="Grafiği büyüt"
+            title="Tam genişlikte incele"
+            className="btn-secondary px-2.5 py-1 text-[11px]"
+          >
+            <Maximize2 className="w-3 h-3 text-[var(--accent-ink)]" />
+            <span>Büyüt</span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export interface EnrichedCngChartPoint extends SpcPoint {
   dateLabel: string;
   isRisky: boolean;
@@ -101,6 +436,7 @@ export function AnnotatedCngChart({
   mode,
   heightClass = 'h-[272px]',
   showReadingGuide = true,
+  allowExpand = true,
 }: {
   points: SpcPoint[];
   baselineMean: number;
@@ -109,9 +445,11 @@ export function AnnotatedCngChart({
   mode: 'volume' | 'consumption' | 'cusum';
   heightClass?: string;
   showReadingGuide?: boolean;
+  allowExpand?: boolean;
 }): React.ReactElement {
   const { chartPalette, isLight } = useTheme();
   const [selectedTxId, setSelectedTxId] = useState<number | null>(null);
+  const [expanded, setExpanded] = useState(false);
 
   const enriched = useMemo<EnrichedCngChartPoint[]>(() => {
     return points.map((pt) => {
@@ -178,9 +516,41 @@ export function AnnotatedCngChart({
     }
   }, [enriched, selectedTxId]);
 
-  /* Grafik üstünde üst üste binmeyi önlemek için en belirgin en fazla 2 sınır aşımına etiket koy */
+  const selectedGlobalIdx = useMemo(
+    () => enriched.findIndex((p) => p.tx_id === selectedTxId),
+    [enriched, selectedTxId]
+  );
+
+  const zoom = useChartZoom(enriched.length, selectedGlobalIdx);
+
+  const visiblePoints = useMemo(
+    () => enriched.slice(zoom.startIdx, zoom.endIdx + 1),
+    [enriched, zoom.startIdx, zoom.endIdx]
+  );
+
+  const riskyIndices = useMemo(
+    () => enriched.map((p, idx) => (p.isRisky ? idx : -1)).filter((idx) => idx >= 0),
+    [enriched]
+  );
+
+  const handleJumpRisk = useCallback(
+    (dir: -1 | 1) => {
+      if (riskyIndices.length === 0) return;
+      const curPos = riskyIndices.indexOf(selectedGlobalIdx);
+      const nextPos = curPos < 0 ? 0 : (curPos + dir + riskyIndices.length) % riskyIndices.length;
+      const nextIdx = riskyIndices[nextPos]!;
+      const targetPt = enriched[nextIdx];
+      if (targetPt) {
+        setSelectedTxId(targetPt.tx_id);
+        zoom.centerOnIndex(nextIdx);
+      }
+    },
+    [riskyIndices, selectedGlobalIdx, enriched, zoom]
+  );
+
+  /* Görünür pencerede üst üste binmeyi önlemek için en belirgin en fazla 2 sınır aşımına etiket koy */
   const pinnedCallouts = useMemo(() => {
-    const candidates = enriched
+    const candidates = visiblePoints
       .map((pt, index) => ({ pt, index }))
       .filter(({ pt }) => pt.isRisky && pt.effectiveCallout);
     candidates.sort(
@@ -192,7 +562,7 @@ export function AnnotatedCngChart({
     let lastIdx = -999;
     for (const item of candidates) {
       if (chosen.length >= 2) break;
-      if (Math.abs(item.index - lastIdx) >= Math.max(2, Math.floor(enriched.length / 6))) {
+      if (Math.abs(item.index - lastIdx) >= Math.max(2, Math.floor(visiblePoints.length / 6))) {
         chosen.push(item.pt);
         lastIdx = item.index;
       }
@@ -201,7 +571,7 @@ export function AnnotatedCngChart({
       chosen.push(candidates[0].pt);
     }
     return chosen;
-  }, [enriched]);
+  }, [visiblePoints]);
 
   const activePoint = useMemo(
     () => enriched.find((p) => p.tx_id === selectedTxId) ?? null,
@@ -211,20 +581,41 @@ export function AnnotatedCngChart({
   const maxYCons = useMemo(() => {
     const maxData = Math.max(
       spcUcl * 1.08,
-      ...enriched.map((p) => p.consumption_m3_per_100km ?? 0)
+      ...visiblePoints.map((p) => p.consumption_m3_per_100km ?? 0)
     );
     return Math.ceil(maxData + 2);
-  }, [enriched, spcUcl]);
+  }, [visiblePoints, spcUcl]);
 
   const maxYCusum = useMemo(() => {
-    const maxData = Math.max(cusumUcl * 1.15, ...enriched.map((p) => p.cusum_value ?? 0));
+    const maxData = Math.max(cusumUcl * 1.15, ...visiblePoints.map((p) => p.cusum_value ?? 0));
     return Math.ceil(maxData + 1);
-  }, [enriched, cusumUcl]);
+  }, [visiblePoints, cusumUcl]);
+
+  const dragX1 =
+    zoom.dragLowLocal !== null ? visiblePoints[zoom.dragLowLocal]?.dateLabel : undefined;
+  const dragX2 =
+    zoom.dragHighLocal !== null ? visiblePoints[zoom.dragHighLocal]?.dateLabel : undefined;
 
   const criticalFill = isLight ? '#be123c' : '#fb7185';
   const warningFill = isLight ? '#d97706' : '#fbbf24';
   const safeBandFill = isLight ? 'rgba(15, 118, 110, 0.06)' : 'rgba(45, 212, 191, 0.07)';
   const breachBandFill = isLight ? 'rgba(225, 29, 72, 0.07)' : 'rgba(251, 113, 133, 0.10)';
+
+  const handleChartMouseDown = (state: { activeTooltipIndex?: number } | null): void => {
+    if (typeof state?.activeTooltipIndex === 'number') {
+      zoom.beginDrag(state.activeTooltipIndex);
+    }
+  };
+
+  const handleChartMouseMove = (state: { activeTooltipIndex?: number } | null): void => {
+    if (typeof state?.activeTooltipIndex === 'number') {
+      zoom.updateDrag(state.activeTooltipIndex);
+    }
+  };
+
+  const handleChartMouseUp = (): void => {
+    zoom.commitDrag();
+  };
 
   return (
     <div className="space-y-3" data-testid={`annotated-cng-chart-${mode}`}>
@@ -244,12 +635,24 @@ export function AnnotatedCngChart({
         />
       )}
 
-      <div className={`${heightClass} w-full`}>
+      <ChartZoomToolbar
+        totalCount={enriched.length}
+        zoom={zoom}
+        riskyCount={riskyIndices.length}
+        onJumpRisk={handleJumpRisk}
+        allowExpand={allowExpand}
+        onExpand={() => setExpanded(true)}
+      />
+
+      <div className={`${heightClass} w-full select-none`}>
         <ResponsiveContainer width="100%" height="100%">
           {mode === 'volume' ? (
             <ComposedChart
-              data={enriched}
-              margin={{ top: 18, right: 14, left: 0, bottom: 4 }}
+              data={visiblePoints}
+              margin={{ top: 20, right: 34, left: 0, bottom: 4 }}
+              onMouseDown={handleChartMouseDown}
+              onMouseMove={handleChartMouseMove}
+              onMouseUp={handleChartMouseUp}
               onClick={(state) => {
                 const payload = state?.activePayload?.[0]?.payload as
                   EnrichedCngChartPoint | undefined;
@@ -269,6 +672,15 @@ export function AnnotatedCngChart({
                 unit=" m³"
                 width={64}
               />
+              {dragX1 && dragX2 && (
+                <ReferenceArea
+                  x1={dragX1}
+                  x2={dragX2}
+                  strokeOpacity={0.4}
+                  fill="var(--accent-primary)"
+                  fillOpacity={0.14}
+                />
+              )}
               <RechartsTooltip
                 content={({ active, payload }) => {
                   const pt = payload?.[0]?.payload as EnrichedCngChartPoint | undefined;
@@ -281,7 +693,7 @@ export function AnnotatedCngChart({
                         </strong>
                         {pt.isRisky ? (
                           <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold badge-critical">
-                            {pt.effectiveCallout ?? 'Riskli Dolum'}
+                            İnceleme Sinyali
                           </span>
                         ) : (
                           <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold badge-normal">
@@ -320,7 +732,7 @@ export function AnnotatedCngChart({
                 cursor="pointer"
                 isAnimationActive={false}
               >
-                {enriched.map((pt) => (
+                {visiblePoints.map((pt) => (
                   <Cell
                     key={pt.tx_id}
                     fill={
@@ -333,29 +745,38 @@ export function AnnotatedCngChart({
                   />
                 ))}
               </Bar>
-              {pinnedCallouts.map((pt) => (
-                <ReferenceDot
-                  key={`pin-vol-${pt.tx_id}`}
-                  x={pt.dateLabel}
-                  y={pt.volume_m3}
-                  r={4}
-                  fill={criticalFill}
-                  stroke="#ffffff"
-                  strokeWidth={1.5}
-                  label={{
-                    value: pt.effectiveCallout ?? '',
-                    position: 'top',
-                    fill: criticalFill,
-                    fontSize: 10,
-                    fontWeight: 700,
-                  }}
-                />
-              ))}
+              {pinnedCallouts.map((pt) => {
+                const idx = visiblePoints.findIndex((p) => p.tx_id === pt.tx_id);
+                const nearRight = idx >= visiblePoints.length - 2 && visiblePoints.length > 2;
+                return (
+                  <ReferenceDot
+                    key={`pin-vol-${pt.tx_id}`}
+                    x={pt.dateLabel}
+                    y={pt.volume_m3}
+                    r={4}
+                    fill={criticalFill}
+                    stroke="#ffffff"
+                    strokeWidth={1.5}
+                    label={{
+                      value: pt.effectiveCallout ?? '',
+                      position: 'top',
+                      textAnchor: nearRight ? 'end' : 'middle',
+                      dx: nearRight ? -4 : 0,
+                      fill: criticalFill,
+                      fontSize: 10,
+                      fontWeight: 700,
+                    }}
+                  />
+                );
+              })}
             </ComposedChart>
           ) : mode === 'consumption' ? (
             <ComposedChart
-              data={enriched}
-              margin={{ top: 20, right: 16, left: 0, bottom: 4 }}
+              data={visiblePoints}
+              margin={{ top: 20, right: 34, left: 0, bottom: 4 }}
+              onMouseDown={handleChartMouseDown}
+              onMouseMove={handleChartMouseMove}
+              onMouseUp={handleChartMouseUp}
               onClick={(state) => {
                 const payload = state?.activePayload?.[0]?.payload as
                   EnrichedCngChartPoint | undefined;
@@ -382,6 +803,15 @@ export function AnnotatedCngChart({
                 fill={breachBandFill}
                 ifOverflow="extendDomain"
               />
+              {dragX1 && dragX2 && (
+                <ReferenceArea
+                  x1={dragX1}
+                  x2={dragX2}
+                  strokeOpacity={0.4}
+                  fill="var(--accent-primary)"
+                  fillOpacity={0.14}
+                />
+              )}
               <ReferenceLine
                 y={baselineMean}
                 stroke={chartPalette.baselineRef}
@@ -495,29 +925,38 @@ export function AnnotatedCngChart({
               />
               {pinnedCallouts
                 .filter((pt) => pt.consumption_m3_per_100km !== null)
-                .map((pt) => (
-                  <ReferenceDot
-                    key={`pin-cons-${pt.tx_id}`}
-                    x={pt.dateLabel}
-                    y={pt.consumption_m3_per_100km!}
-                    r={6}
-                    fill={criticalFill}
-                    stroke="#ffffff"
-                    strokeWidth={2}
-                    label={{
-                      value: pt.effectiveCallout ?? '',
-                      position: 'top',
-                      fill: criticalFill,
-                      fontSize: 10,
-                      fontWeight: 700,
-                    }}
-                  />
-                ))}
+                .map((pt) => {
+                  const idx = visiblePoints.findIndex((p) => p.tx_id === pt.tx_id);
+                  const nearRight = idx >= visiblePoints.length - 2 && visiblePoints.length > 2;
+                  return (
+                    <ReferenceDot
+                      key={`pin-cons-${pt.tx_id}`}
+                      x={pt.dateLabel}
+                      y={pt.consumption_m3_per_100km!}
+                      r={6}
+                      fill={criticalFill}
+                      stroke="#ffffff"
+                      strokeWidth={2}
+                      label={{
+                        value: pt.effectiveCallout ?? '',
+                        position: 'top',
+                        textAnchor: nearRight ? 'end' : 'middle',
+                        dx: nearRight ? -4 : 0,
+                        fill: criticalFill,
+                        fontSize: 10,
+                        fontWeight: 700,
+                      }}
+                    />
+                  );
+                })}
             </ComposedChart>
           ) : (
             <ComposedChart
-              data={enriched}
-              margin={{ top: 20, right: 16, left: 0, bottom: 4 }}
+              data={visiblePoints}
+              margin={{ top: 20, right: 34, left: 0, bottom: 4 }}
+              onMouseDown={handleChartMouseDown}
+              onMouseMove={handleChartMouseMove}
+              onMouseUp={handleChartMouseUp}
               onClick={(state) => {
                 const payload = state?.activePayload?.[0]?.payload as
                   EnrichedCngChartPoint | undefined;
@@ -544,6 +983,15 @@ export function AnnotatedCngChart({
                 fill={breachBandFill}
                 ifOverflow="extendDomain"
               />
+              {dragX1 && dragX2 && (
+                <ReferenceArea
+                  x1={dragX1}
+                  x2={dragX2}
+                  strokeOpacity={0.4}
+                  fill="var(--accent-primary)"
+                  fillOpacity={0.14}
+                />
+              )}
               <ReferenceLine
                 y={cusumUcl}
                 stroke={criticalFill}
@@ -587,7 +1035,7 @@ export function AnnotatedCngChart({
         </ResponsiveContainer>
       </div>
 
-      {/* Grafik Altı Senkronize Açıklama Şeridi: Grafikteki risk nedenini doğrudan metinle eşleştirir */}
+      {/* Grafik Altı Senkronize Açıklama Şeridi */}
       {activePoint && (
         <div
           data-testid="chart-synced-explanation"
@@ -623,6 +1071,49 @@ export function AnnotatedCngChart({
           </span>
         </div>
       )}
+
+      {/* Tam Genişlikte Büyütülmüş İnceleme Penceresi */}
+      {allowExpand && (
+        <Dialog.Root open={expanded} onOpenChange={setExpanded}>
+          <Dialog.Portal>
+            <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-950/65 animate-backdrop-in" />
+            <Dialog.Content
+              data-testid="chart-expanded-dialog"
+              className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[95vw] max-w-6xl max-h-[92vh] overflow-y-auto surface-popover p-5 space-y-4 focus:outline-none"
+            >
+              <div className="flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
+                <Dialog.Title className="text-sm font-bold text-[var(--text-primary)]">
+                  CNG Grafik İncelemesi (Geniş Görünüm)
+                </Dialog.Title>
+                <Dialog.Close asChild>
+                  <button
+                    type="button"
+                    data-testid="chart-expand-close-btn"
+                    aria-label="Kapat"
+                    className="btn-secondary p-1.5"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </Dialog.Close>
+              </div>
+              <Dialog.Description className="sr-only">
+                Seçili aracın CNG grafiğini yakınlaştırma ve kaydırma araçlarıyla geniş pencerede
+                inceleyin.
+              </Dialog.Description>
+              <AnnotatedCngChart
+                points={points}
+                baselineMean={baselineMean}
+                spcUcl={spcUcl}
+                cusumUcl={cusumUcl}
+                mode={mode}
+                heightClass="h-[440px]"
+                showReadingGuide={showReadingGuide}
+                allowExpand={false}
+              />
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
+      )}
     </div>
   );
 }
@@ -644,6 +1135,7 @@ export function AnnotatedDieselChart({
   mode,
   heightClass = 'h-[272px]',
   showReadingGuide = true,
+  allowExpand = true,
 }: {
   points: DieselTimelinePoint[];
   medianLiters: number;
@@ -651,9 +1143,11 @@ export function AnnotatedDieselChart({
   mode: 'volume' | 'interval';
   heightClass?: string;
   showReadingGuide?: boolean;
+  allowExpand?: boolean;
 }): React.ReactElement {
   const { chartPalette, isLight } = useTheme();
   const [selectedTxId, setSelectedTxId] = useState<number | null>(null);
+  const [expanded, setExpanded] = useState(false);
 
   const enriched = useMemo<EnrichedDieselChartPoint[]>(() => {
     return points.map((pt) => {
@@ -664,16 +1158,21 @@ export function AnnotatedDieselChart({
           dh > 0.33 &&
           dh <= minSafeIntervalHours &&
           pt.volume_liters >= medianLiters * 0.65);
+      const isOverfillRule = Boolean(pt.triggered_rules?.includes('TANK_CAPACITY_OVERFILL'));
       const isVolumeBreach =
-        Boolean(pt.triggered_rules?.includes('STATION_EXCESS_VOLUME')) ||
-        (medianLiters > 0 && pt.volume_liters > medianLiters * 1.35);
+        isOverfillRule || Boolean(pt.triggered_rules?.includes('STATION_EXCESS_VOLUME'));
       const hasBackendAnom = Boolean(pt.anomaly_severity);
       const isRisky = hasBackendAnom || isRapidBreach || isVolumeBreach || pt.is_night_refuel;
-      const isCritical = pt.anomaly_severity === 'CRITICAL' || (isRapidBreach && (dh ?? 99) <= 4.5);
+      const isCritical =
+        pt.anomaly_severity === 'CRITICAL' ||
+        isOverfillRule ||
+        (isRapidBreach && (dh ?? 99) <= 4.5);
 
       let callout = pt.point_callout_tr ?? null;
       if (!callout && isRisky) {
-        if (isRapidBreach && dh !== null) {
+        if (isOverfillRule) {
+          callout = `Depo Kapasitesi Aşımı (${formatNumberTR(pt.volume_liters, 0)} L)`;
+        } else if (isRapidBreach && dh !== null) {
           callout = `Kısa Süreli Alım (${formatNumberTR(dh, 1)} sa)`;
         } else if (isVolumeBreach) {
           callout = `Fazla Dolum (${formatNumberTR(pt.volume_liters, 0)} L)`;
@@ -686,10 +1185,12 @@ export function AnnotatedDieselChart({
 
       let plainWhy = pt.plain_reason_tr ? humanizeInspectionReasonTR(pt.plain_reason_tr) : '';
       if (!plainWhy) {
-        if (isRapidBreach && dh !== null) {
+        if (isOverfillRule) {
+          plainWhy = `Tek fişte veya 60 dk içinde aracın kendi fiziksel depo kapasitesini aşan motorin kaydı saptandı (${formatNumberTR(pt.volume_liters, 1)} L).`;
+        } else if (isRapidBreach && dh !== null) {
           plainWhy = `Önceki dolumdan yalnızca ${formatNumberTR(dh, 1)} saat sonra tekrar ${formatNumberTR(pt.volume_liters, 1)} L motorin alındı (güvenli alt sınır: ${formatNumberTR(minSafeIntervalHours, 0)} saat). Çift vardiya/ek sefer kontrolü gerekir.`;
         } else if (isVolumeBreach) {
-          plainWhy = `Aracın/istasyonun olağan dolumu ~${formatNumberTR(medianLiters, 0)} L iken tek seferde ${formatNumberTR(pt.volume_liters, 1)} L yakıt alındı.`;
+          plainWhy = `Aracın olağan dolum düzeninin üzerinde tek seferde ${formatNumberTR(pt.volume_liters, 1)} L yakıt alındı.`;
         } else if (pt.is_night_refuel) {
           plainWhy = `Gece 00:00–05:00 sefer dışı saat kuşağında (${pt.short_label}) ${formatNumberTR(pt.volume_liters, 1)} L dolum yapıldı.`;
         } else {
@@ -725,8 +1226,40 @@ export function AnnotatedDieselChart({
     }
   }, [enriched, selectedTxId]);
 
+  const selectedGlobalIdx = useMemo(
+    () => enriched.findIndex((p) => p.tx_id === selectedTxId),
+    [enriched, selectedTxId]
+  );
+
+  const zoom = useChartZoom(enriched.length, selectedGlobalIdx);
+
+  const visiblePoints = useMemo(
+    () => enriched.slice(zoom.startIdx, zoom.endIdx + 1),
+    [enriched, zoom.startIdx, zoom.endIdx]
+  );
+
+  const riskyIndices = useMemo(
+    () => enriched.map((p, idx) => (p.isRisky ? idx : -1)).filter((idx) => idx >= 0),
+    [enriched]
+  );
+
+  const handleJumpRisk = useCallback(
+    (dir: -1 | 1) => {
+      if (riskyIndices.length === 0) return;
+      const curPos = riskyIndices.indexOf(selectedGlobalIdx);
+      const nextPos = curPos < 0 ? 0 : (curPos + dir + riskyIndices.length) % riskyIndices.length;
+      const nextIdx = riskyIndices[nextPos]!;
+      const targetPt = enriched[nextIdx];
+      if (targetPt) {
+        setSelectedTxId(targetPt.tx_id);
+        zoom.centerOnIndex(nextIdx);
+      }
+    },
+    [riskyIndices, selectedGlobalIdx, enriched, zoom]
+  );
+
   const pinnedCallouts = useMemo(() => {
-    const candidates = enriched
+    const candidates = visiblePoints
       .map((pt, index) => ({ pt, index }))
       .filter(({ pt }) => pt.isRisky && pt.effectiveCallout);
     candidates.sort((a, b) => Number(b.pt.isCritical) - Number(a.pt.isCritical));
@@ -734,7 +1267,7 @@ export function AnnotatedDieselChart({
     let lastIdx = -999;
     for (const item of candidates) {
       if (chosen.length >= 2) break;
-      if (Math.abs(item.index - lastIdx) >= Math.max(2, Math.floor(enriched.length / 6))) {
+      if (Math.abs(item.index - lastIdx) >= Math.max(2, Math.floor(visiblePoints.length / 6))) {
         chosen.push(item.pt);
         lastIdx = item.index;
       }
@@ -743,17 +1276,38 @@ export function AnnotatedDieselChart({
       chosen.push(candidates[0].pt);
     }
     return chosen;
-  }, [enriched]);
+  }, [visiblePoints]);
 
   const activePoint = useMemo(
     () => enriched.find((p) => p.tx_id === selectedTxId) ?? null,
     [enriched, selectedTxId]
   );
 
+  const dragX1 =
+    zoom.dragLowLocal !== null ? visiblePoints[zoom.dragLowLocal]?.dateLabel : undefined;
+  const dragX2 =
+    zoom.dragHighLocal !== null ? visiblePoints[zoom.dragHighLocal]?.dateLabel : undefined;
+
   const criticalFill = isLight ? '#be123c' : '#fb7185';
   const warningFill = isLight ? '#d97706' : '#fbbf24';
   const normalIntervalFill = isLight ? '#0f766e' : '#2dd4bf';
   const dangerZoneFill = isLight ? 'rgba(225, 29, 72, 0.08)' : 'rgba(251, 113, 133, 0.12)';
+
+  const handleChartMouseDown = (state: { activeTooltipIndex?: number } | null): void => {
+    if (typeof state?.activeTooltipIndex === 'number') {
+      zoom.beginDrag(state.activeTooltipIndex);
+    }
+  };
+
+  const handleChartMouseMove = (state: { activeTooltipIndex?: number } | null): void => {
+    if (typeof state?.activeTooltipIndex === 'number') {
+      zoom.updateDrag(state.activeTooltipIndex);
+    }
+  };
+
+  const handleChartMouseUp = (): void => {
+    zoom.commitDrag();
+  };
 
   return (
     <div className="space-y-3" data-testid={`annotated-diesel-chart-${mode}`}>
@@ -767,22 +1321,30 @@ export function AnnotatedDieselChart({
           thresholdLabel={
             mode === 'interval'
               ? `${formatNumberTR(minSafeIntervalHours, 0)} saatin altı = Kısa Süreli Erken Dolum`
-              : `Medyan (${formatNumberTR(medianLiters, 0)} L) üstü aşırı alımlar`
+              : `Emsal üstü tek dolum veya gece 00:00–05:00`
           }
-          anomalyLabel={
-            mode === 'interval'
-              ? 'Kısa süreli erken alım veya gece (00:00–05:00) dolumu'
-              : 'Fazla dolum, kısa süreli tekrar alım veya gece ikmali'
-          }
+          anomalyLabel="Kısa süreli tekrar alım / yüksek hacim / gece dolumu"
         />
       )}
 
-      <div className={`${heightClass} w-full`}>
+      <ChartZoomToolbar
+        totalCount={enriched.length}
+        zoom={zoom}
+        riskyCount={riskyIndices.length}
+        onJumpRisk={handleJumpRisk}
+        allowExpand={allowExpand}
+        onExpand={() => setExpanded(true)}
+      />
+
+      <div className={`${heightClass} w-full select-none`}>
         <ResponsiveContainer width="100%" height="100%">
           {mode === 'volume' ? (
             <ComposedChart
-              data={enriched}
-              margin={{ top: 18, right: 14, left: 0, bottom: 4 }}
+              data={visiblePoints}
+              margin={{ top: 20, right: 34, left: 0, bottom: 4 }}
+              onMouseDown={handleChartMouseDown}
+              onMouseMove={handleChartMouseMove}
+              onMouseUp={handleChartMouseUp}
               onClick={(state) => {
                 const payload = state?.activePayload?.[0]?.payload as
                   EnrichedDieselChartPoint | undefined;
@@ -802,6 +1364,15 @@ export function AnnotatedDieselChart({
                 unit=" L"
                 width={62}
               />
+              {dragX1 && dragX2 && (
+                <ReferenceArea
+                  x1={dragX1}
+                  x2={dragX2}
+                  strokeOpacity={0.4}
+                  fill="var(--accent-primary)"
+                  fillOpacity={0.14}
+                />
+              )}
               <ReferenceLine
                 y={medianLiters}
                 stroke={chartPalette.baselineRef}
@@ -868,7 +1439,7 @@ export function AnnotatedDieselChart({
                 cursor="pointer"
                 isAnimationActive={false}
               >
-                {enriched.map((pt) => (
+                {visiblePoints.map((pt) => (
                   <Cell
                     key={pt.tx_id}
                     fill={
@@ -890,30 +1461,38 @@ export function AnnotatedDieselChart({
                 dot={false}
                 isAnimationActive={false}
               />
-              {pinnedCallouts.map((pt) => (
-                <ReferenceDot
-                  key={`pin-dvol-${pt.tx_id}`}
-                  x={pt.dateLabel}
-                  y={pt.volume_liters}
-                  r={4.5}
-                  fill={criticalFill}
-                  stroke="#ffffff"
-                  strokeWidth={1.5}
-                  label={{
-                    value: pt.effectiveCallout ?? '',
-                    position: 'top',
-                    fill: criticalFill,
-                    fontSize: 10,
-                    fontWeight: 700,
-                  }}
-                />
-              ))}
+              {pinnedCallouts.map((pt) => {
+                const idx = visiblePoints.findIndex((p) => p.tx_id === pt.tx_id);
+                const nearRight = idx >= visiblePoints.length - 2 && visiblePoints.length > 2;
+                return (
+                  <ReferenceDot
+                    key={`pin-dvol-${pt.tx_id}`}
+                    x={pt.dateLabel}
+                    y={pt.volume_liters}
+                    r={4.5}
+                    fill={criticalFill}
+                    stroke="#ffffff"
+                    strokeWidth={1.5}
+                    label={{
+                      value: pt.effectiveCallout ?? '',
+                      position: 'top',
+                      textAnchor: nearRight ? 'end' : 'middle',
+                      dx: nearRight ? -4 : 0,
+                      fill: criticalFill,
+                      fontSize: 10,
+                      fontWeight: 700,
+                    }}
+                  />
+                );
+              })}
             </ComposedChart>
           ) : (
-            /* DOLUM ARALIĞI (SAAT): Kısa çubuklar (< 6 saat) doğrudan kırmızıya boyanır ve pembe erken dolum bölgesiyle çerçevelenir! */
             <ComposedChart
-              data={enriched}
-              margin={{ top: 20, right: 16, left: 0, bottom: 4 }}
+              data={visiblePoints}
+              margin={{ top: 20, right: 34, left: 0, bottom: 4 }}
+              onMouseDown={handleChartMouseDown}
+              onMouseMove={handleChartMouseMove}
+              onMouseUp={handleChartMouseUp}
               onClick={(state) => {
                 const payload = state?.activePayload?.[0]?.payload as
                   EnrichedDieselChartPoint | undefined;
@@ -939,6 +1518,15 @@ export function AnnotatedDieselChart({
                 fill={dangerZoneFill}
                 ifOverflow="extendDomain"
               />
+              {dragX1 && dragX2 && (
+                <ReferenceArea
+                  x1={dragX1}
+                  x2={dragX2}
+                  strokeOpacity={0.4}
+                  fill="var(--accent-primary)"
+                  fillOpacity={0.14}
+                />
+              )}
               <ReferenceLine
                 y={minSafeIntervalHours}
                 stroke={criticalFill}
@@ -971,7 +1559,7 @@ export function AnnotatedDieselChart({
                         </span>
                       </div>
                       <div className="flex justify-between gap-3 tabular-nums">
-                        <span className="text-[var(--text-secondary)]">Önceki Dolumdan Süre:</span>
+                        <span className="text-[var(--text-secondary)]">Dolum Aralığı:</span>
                         <strong className="font-mono text-[var(--text-primary)]">
                           {pt.delta_hours !== null
                             ? `${formatNumberTR(pt.delta_hours, 1)} saat`
@@ -1001,7 +1589,7 @@ export function AnnotatedDieselChart({
                 cursor="pointer"
                 isAnimationActive={false}
               >
-                {enriched.map((pt) => (
+                {visiblePoints.map((pt) => (
                   <Cell
                     key={pt.tx_id}
                     fill={
@@ -1054,6 +1642,48 @@ export function AnnotatedDieselChart({
               : ''}
           </span>
         </div>
+      )}
+
+      {/* Tam Genişlikte Büyütülmüş İnceleme Penceresi */}
+      {allowExpand && (
+        <Dialog.Root open={expanded} onOpenChange={setExpanded}>
+          <Dialog.Portal>
+            <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-950/65 animate-backdrop-in" />
+            <Dialog.Content
+              data-testid="chart-expanded-dialog"
+              className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[95vw] max-w-6xl max-h-[92vh] overflow-y-auto surface-popover p-5 space-y-4 focus:outline-none"
+            >
+              <div className="flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
+                <Dialog.Title className="text-sm font-bold text-[var(--text-primary)]">
+                  Motorin Grafik İncelemesi (Geniş Görünüm)
+                </Dialog.Title>
+                <Dialog.Close asChild>
+                  <button
+                    type="button"
+                    data-testid="chart-expand-close-btn"
+                    aria-label="Kapat"
+                    className="btn-secondary p-1.5"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </Dialog.Close>
+              </div>
+              <Dialog.Description className="sr-only">
+                Seçili aracın motorin dolum grafiğini yakınlaştırma ve kaydırma araçlarıyla geniş
+                pencerede inceleyin.
+              </Dialog.Description>
+              <AnnotatedDieselChart
+                points={points}
+                medianLiters={medianLiters}
+                minSafeIntervalHours={minSafeIntervalHours}
+                mode={mode}
+                heightClass="h-[440px]"
+                showReadingGuide={showReadingGuide}
+                allowExpand={false}
+              />
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
       )}
     </div>
   );

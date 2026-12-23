@@ -1,6 +1,10 @@
-import type { ExecutiveIntelligenceResponse, OverviewKpi, Vehicle360Dossier } from '../api/types';
+import type {
+  AnomalyItem,
+  ExecutiveIntelligenceResponse,
+  OverviewKpi,
+  Vehicle360Dossier,
+} from '../api/types';
 import {
-  buildEnvironmentalContextTR,
   CNG_DETECTORS,
   DIESEL_DETECTORS,
   formatCurrencyTR,
@@ -104,9 +108,6 @@ export function printVehicleInspectionSheet(
     })
     .join('');
 
-  const envInfo = buildEnvironmentalContextTR(bus.fuel_type, bus.distinct_algorithms);
-  const naturalHtml = envInfo.naturalFactors.map((nf) => `<li>${escapeHtml(nf)}</li>`).join('');
-
   const reasonsHtml =
     dossier.inspection_reasons_tr.length > 0
       ? dossier.inspection_reasons_tr
@@ -194,10 +195,7 @@ export function printVehicleInspectionSheet(
   <h3>2. Tespit Edilen Bulgular ve Önerilen Saha Müdahalesi</h3>
   <ul>${reasonsHtml}</ul>
   <div class="action-box"><strong>Önerilen Aksiyon:</strong> ${escapeHtml(bus.recommended_action_tr)}</div>
-
-  <h3>3. Olası Doğal / Çevresel Faktörler ve Veri Kapsamı Notu</h3>
-  <ul>${naturalHtml}</ul>
-  <p style="font-size:10.5px;color:#475569;margin-top:6px;">${escapeHtml(envInfo.missingDataCaveat)}</p>
+  <p style="font-size:10.5px;color:#475569;margin-top:8px;">Veri Kapsamı Notu: Bulgu ve skorlar yalnızca yakıt pompa fişleri ve (CNG araçlarda) kilometre sayacı verilerinden üretilmiştir.</p>
 
   ${
     refuelsHtml
@@ -339,6 +337,108 @@ export function printExecutiveSummaryReport(params: {
   }
 
   <p class="note">Not: Bu rapor kesin arıza veya usulsüzlük hükmü taşımaz; saha, vardiya ve atölye kontrollerini önceliklendirmek amacıyla istatistiksel olarak üretilmiştir. Emisyon hesabı IPCC 2006 / DEFRA Scope-1 katsayılarına dayanır.</p>
+</body>
+</html>`;
+
+  const printWin = window.open('', '_blank', 'width=940,height=780');
+  if (!printWin) {
+    window.print();
+    return;
+  }
+  printWin.document.open();
+  printWin.document.write(html);
+  printWin.document.close();
+  printWin.focus();
+  setTimeout(() => {
+    printWin.print();
+  }, 150);
+}
+
+/**
+ * Genel Bakış ekranından A4 "Dönem Filo Yakıt Özeti" yazdırma penceresi açar.
+ */
+export function printFleetOverviewSheet(
+  overview: OverviewKpi | undefined,
+  periodLabel: string,
+  cngPrice: number,
+  dieselPrice: number,
+  priorityRecords: AnomalyItem[]
+): void {
+  if (typeof window === 'undefined' || !overview) return;
+
+  const totalTx = overview.cng_transactions + overview.diesel_transactions;
+  const totalAnom = overview.cng_anomalies_count + overview.diesel_anomalies_count;
+  const totalRiskTL =
+    overview.estimated_excess_cng_m3 * cngPrice +
+    overview.estimated_excess_diesel_liters * dieselPrice;
+
+  const rowsHtml = priorityRecords
+    .slice(0, 12)
+    .map(
+      (rec) => `<tr>
+        <td><strong>${escapeHtml(rec.plate_number)}</strong></td>
+        <td>${rec.engine_type === 'CNG' ? 'CNG' : 'Motorin'}</td>
+        <td>${escapeHtml(rec.severity)}</td>
+        <td>${escapeHtml(humanizeInspectionReasonTR(rec.explanation_tr))}</td>
+        <td style="text-align:right;">+${formatNumberTR(rec.estimated_excess_fuel, 1)} ${
+          rec.engine_type === 'CNG' ? 'm³' : 'L'
+        }</td>
+      </tr>`
+    )
+    .join('');
+
+  const html = `<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <title>Filo Yakıt Analizi - Özet Rapor</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #0f172a; margin: 24px; line-height: 1.45; }
+    h1 { font-size: 18px; margin: 0 0 4px 0; }
+    .sub { font-size: 12px; color: #475569; margin-bottom: 16px; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 18px; }
+    .kpi { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px; background: #f8fafc; }
+    .kpi-lbl { font-size: 11px; color: #475569; }
+    .kpi-val { font-size: 16px; font-weight: 700; margin-top: 3px; }
+    h2 { font-size: 13px; border-bottom: 1px solid #cbd5e1; padding-bottom: 4px; margin-top: 18px; }
+    table { width: 100%; border-collapse: collapse; font-size: 11px; margin-top: 8px; }
+    th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; }
+    th { background: #f1f5f9; font-weight: 600; }
+    .note { font-size: 10.5px; color: #475569; margin-top: 14px; }
+  </style>
+</head>
+<body>
+  <h1>Belediye Filo Yakıt Analizi — Dönem Özet Raporu</h1>
+  <div class="sub">Dönem: <strong>${escapeHtml(periodLabel)}</strong> · Filo: ${formatIntegerTR(overview.total_vehicles)} Otobüs (${formatIntegerTR(overview.cng_vehicles)} CNG, ${formatIntegerTR(overview.diesel_vehicles)} Motorin)</div>
+
+  <div class="kpi-grid">
+    <div class="kpi">
+      <div class="kpi-lbl">İncelenen İkmal</div>
+      <div class="kpi-val">${formatIntegerTR(totalTx)} fiş</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-lbl">Veri Güvenilirliği</div>
+      <div class="kpi-val">%${formatNumberTR(overview.avg_data_quality_score, 1)}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-lbl">Öncelikli Sinyaller</div>
+      <div class="kpi-val">${formatIntegerTR(totalAnom)} (${formatIntegerTR(overview.critical_anomalies_count)} öncelikli)</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-lbl">Tahmini Bütçe Etkisi</div>
+      <div class="kpi-val">~${escapeHtml(formatCurrencyTR(totalRiskTL))}</div>
+    </div>
+  </div>
+
+  <h2>Öncelikli İnceleme Önerilen Kayıtlar</h2>
+  <table>
+    <thead>
+      <tr><th>Plaka</th><th>Yakıt</th><th>Öncelik</th><th>Bulgular</th><th style="text-align:right;">Tahmini Fark</th></tr>
+    </thead>
+    <tbody>${rowsHtml || '<tr><td colspan="5">Seçili dönemde öncelikli inceleme kaydı bulunmuyor.</td></tr>'}</tbody>
+  </table>
+
+  <p class="note">Not: Bulgular yalnızca yakıt dolum fişleri ve kilometre sayacı kayıtlarından üretilmiştir; saha ve atölye kontrol önceliği olarak kullanılmalıdır.</p>
 </body>
 </html>`;
 

@@ -1,4 +1,4 @@
-import type { AnomalyItem, FuelType } from '../api/types';
+import type { AnomalyItem, FleetCommandVehicle, FuelType } from '../api/types';
 
 export function formatNumberTR(value: number | null | undefined, fractionDigits = 1): string {
   if (value === null || value === undefined || Number.isNaN(value)) {
@@ -102,10 +102,12 @@ export function ruleLabelTR(rule: string): string {
     EWMA_CREEPING_DRIFT: 'EWMA Sinsi Artış',
     CUSUM_PERSISTENT_SHIFT: 'CUSUM Kalıcı Kayma',
     ROBUST_MAD_OUTLIER: 'Robust MAD Uç Değer',
+    CHRONIC_PEER_OUTLIER: 'Aynı Model Emsal Kıyaslaması',
     POISSON_RAPID_REFUEL: 'Poisson Kısa Süre Dolum',
     NIGHT_OUT_OF_HOURS_REFUEL: 'Gece 00-05 Dolumu',
     EWMA_FREQUENCY_DRIFT: 'EWMA Sıklık Artışı',
-    STATION_EXCESS_VOLUME: 'İstasyon Aşırı Hacim',
+    TANK_CAPACITY_OVERFILL: 'Fiziksel Depo Zarfı Aşımı',
+    STATION_EXCESS_VOLUME: 'Yüksek Hacim (Arşiv Kuralı)',
     ISOLATION_FOREST_OUTLIER: 'Isolation Forest AI',
   };
   return map[rule] ?? rule;
@@ -120,10 +122,12 @@ export function ruleHumanBadgeTR(rule: string): string {
     EWMA_CREEPING_DRIFT: 'Kademeli Tüketim Artışı',
     CUSUM_PERSISTENT_SHIFT: 'Sürekli Fazla Sarfiyat',
     ROBUST_MAD_OUTLIER: 'Normal Üstü Tüketim',
+    CHRONIC_PEER_OUTLIER: 'Model Üstü Kronik Tüketim',
     POISSON_RAPID_REFUEL: 'Kısa Aralıkla Dolum',
     NIGHT_OUT_OF_HOURS_REFUEL: 'Gece Saatinde Dolum',
     EWMA_FREQUENCY_DRIFT: 'Sıklaşan Dolum Aralığı',
-    STATION_EXCESS_VOLUME: 'Emsallerden Fazla Alım',
+    TANK_CAPACITY_OVERFILL: 'Depo Kapasitesi Aşımı',
+    STATION_EXCESS_VOLUME: 'Yüksek Hacimli Dolum',
     ISOLATION_FOREST_OUTLIER: 'Mesafe / Miktar Uyumsuzluğu',
   };
   return map[rule] ?? 'Olağan Dışı Dolum';
@@ -139,14 +143,18 @@ export function rulePlainDescriptionTR(rule: string): string {
       'Küçük fazlalıkların üst üste birikerek kalıcı yüksek yakıt sarfiyatına dönüştüğünü gösterir.',
     ROBUST_MAD_OUTLIER:
       'Uç değerlerden etkilenmeyen medyan testine göre aracın ve emsal filonun olağan tüketiminden sert kopuş.',
+    CHRONIC_PEER_OUTLIER:
+      'Kendi geçmişi sabit yüksek kaldığı için tekil grafikte gizlenebilen, ancak aynı model emsallerinden sürekli fazla yakan araç sinyali.',
     POISSON_RAPID_REFUEL:
       'Bir otobüsün deposunu normal seferde bitiremeyeceği kadar kısa sürede yeniden yüksek miktarda yakıt alması.',
     NIGHT_OUT_OF_HOURS_REFUEL:
       '00:00–05:00 standart sefer ve mesai saatleri dışında gerçekleşen pompa dolum işlemi.',
     EWMA_FREQUENCY_DRIFT:
-      'Aracın istasyona giriş sıklığının ve saatlik yakıt çekiş ortalamasının geçmişine göre hızlanması.',
+      'Aracın kendi geçmiş düzenine kıyasla istasyona giriş sıklığının ve saatlik yakıt çekiş hızının artması.',
+    TANK_CAPACITY_OVERFILL:
+      'Tek fişte veya 60 dakika içinde aracın kendi fiziksel depo kapasitesini aşan miktarda motorin kaydı.',
     STATION_EXCESS_VOLUME:
-      'Aynı istasyondaki eşdeğer otobüslerin tek seferlik dolum miktarını aşan yüksek hacimli alım.',
+      'Aracın kendi olağan dolum düzeninin üzerinde yüksek hacimli alım kaydı.',
     ISOLATION_FOREST_OUTLIER:
       'Yapay zekâ karar ağaçlarının mesafe, süre ve miktar kombinasyonunu olağan filo davranışından ayırması.',
   };
@@ -161,8 +169,7 @@ export interface EnvironmentalContextInfo {
 }
 
 /**
- * Algoritma kodlarını jargonsuz saha gerekçelerine çevirir ve bu duruma yol açabilecek
- * doğal çevresel/operasyonel faktörler ile veri kısıtlarını açıklar.
+ * Algoritma kodlarını jargonsuz saha gerekçelerine çevirir ve veri kapsamını açıklar.
  */
 export function buildEnvironmentalContextTR(
   fuelType: FuelType,
@@ -173,12 +180,17 @@ export function buildEnvironmentalContextTR(
   const naturalFactors: string[] = [];
 
   if (fuelType === 'CNG') {
+    if (rset.has('CHRONIC_PEER_OUTLIER')) {
+      plainSummaryBullets.push(
+        'Aynı marka ve modeldeki emsal otobüslerle kıyaslandığında dönem boyunca sürekli daha yüksek yakıt tüketimi (m³/100 km) saptandı.'
+      );
+    }
     if (rset.has('SPC_3SIGMA_BREACH') || rset.has('ROBUST_MAD_OUTLIER')) {
       plainSummaryBullets.push(
         'Gidilen kilometreye kıyasla tek seferde aracın kendi normalinin belirgin üzerinde yakıt alındı (ani yüksek tüketim).'
       );
       naturalFactors.push(
-        'İstasyonlar arası CNG pompa dolum basıncı (bar) farkı veya bir önceki ikmalde deponun yarım kalıp bu ikmalde tam doldurulması tek seferlik yüksek görünüm yaratabilir.'
+        'İstasyonlar arası CNG pompa dolum basıncı (bar) farkı veya bir önceki ikmalde deponun yarım kalıp sonraki dolumda tam doldurulması tek seferlik yüksek tüketim üretebilir.'
       );
     }
     if (rset.has('EWMA_CREEPING_DRIFT') || rset.has('CUSUM_PERSISTENT_SHIFT')) {
@@ -193,27 +205,34 @@ export function buildEnvironmentalContextTR(
     }
 
     naturalFactors.push(
-      'Sıcak/soğuk havalarda tam kapasite çalışan klima veya kalorifer yükü tüketimi doğal olarak %15–25 artırabilir.',
-      'Aracın dik eğimli (yokuşlu), yoğun dur-kalk trafikli bir hatta verilmesi veya pik saat yüksek yolcu tonajı yakıt sarfiyatını yükseltir.',
-      'Durak sonlarında veya garajda motor çalışır halde uzun rölanti beklemeleri, kilometre sayacı ilerlemeden yakıt tüketir.'
+      'Kilometre sayacında hatalı okuma, sayaç sıfırlaması veya eksik KM gününün sonraki güne devretmesi ölçümü etkileyebilir.',
+      'Olağan çalışma şartlarında sapma sürüyorsa aracı gaz sızdırmazlık, enjektör ve regülatör kontrolüne yönlendirin.'
     );
 
     return {
       plainSummaryBullets,
       naturalFactors,
       shortNaturalHint:
-        'Doğal Neden Olabilir: Klima/kalorifer yükü, yokuşlu veya yoğun trafikli hat, yüksek yolcu doluluğu ya da istasyon pompa basınç (bar) farkı.',
+        'Ölçülen tüketim aracın referans m³/100 km dağılımının üzerindedir; pompa fişi ve kilometre sayacıyla birlikte doğrulanmalıdır.',
       missingDataCaveat:
-        'Veri Kapsamı Notu: Mevcut verilerde dış sıcaklık, klima/rölanti süresi, anlık yolcu yükü, hat eğimi ve pompa dolum basıncı bulunmamaktadır. Bu uyarı kesin arıza hükmü değil, saha kontrol önerisidir.',
+        'Veri Kapsamı Notu: Mevcut kayıtlar yalnızca yakıt hacmi (m³), tarih-saat ve kilometre sayacı bilgilerini içerir.',
     };
   }
 
+  if (rset.has('TANK_CAPACITY_OVERFILL')) {
+    plainSummaryBullets.push(
+      'Tek fişte veya 60 dakika içinde aracın kendi fiziksel depo kapasitesini aşan miktarda motorin kaydedildi.'
+    );
+    naturalFactors.push(
+      'Araç kartının başka bir araca veya bidona basılıp basılmadığını ya da pompa fişi miktar hatası olup olmadığını kontrol edin.'
+    );
+  }
   if (rset.has('POISSON_RAPID_REFUEL')) {
     plainSummaryBullets.push(
       'Normal bir sefer süresinde deponun boşalması beklenmezken kısa süre içinde tekrar yüksek miktarda motorin alındı.'
     );
     naturalFactors.push(
-      'Araç o gün çift vardiya, ek sefer veya uzun mesafeli özel görev yapmış ya da önceki dolumda deposu tam doldurulmamış olabilir.'
+      'Araç çift vardiya veya ek sefer yapmış ya da önceki dolumda deposu tam doldurulmamış olabilir.'
     );
   }
   if (rset.has('NIGHT_OUT_OF_HOURS_REFUEL')) {
@@ -221,33 +240,29 @@ export function buildEnvironmentalContextTR(
       'Standart sefer saatleri dışında (gece 00:00–05:00 aralığında) yakıt dolumu yapıldı.'
     );
     naturalFactors.push(
-      'Sabah erken saatteki ilk sefere hazırlık amacıyla gece vardiyasında planlı ikmal yapılmış veya nöbetçi araç olarak görevlendirilmiş olabilir.'
+      'Sabah erken çıkış hazırlığı veya gece nöbetçi görevlendirmesi amacıyla dolum yapılmış olabilir.'
     );
   }
   if (rset.has('EWMA_FREQUENCY_DRIFT') || rset.has('STATION_EXCESS_VOLUME')) {
     plainSummaryBullets.push(
-      'Aynı istasyondaki emsal otobüslere veya aracın kendi geçmişine göre daha sık ya da tek seferde daha fazla yakıt alındı.'
+      'Aracın kendi geçmiş düzenine kıyasla daha sık doluma girdiği veya saatlik yakıt çekişinin belirgin yükseldiği görüldü.'
     );
-    naturalFactors.push(
-      'Uzun hat dönüşü deponun tamamen boşalmış olması veya yoğun sefer temposu dolum miktarını ve sıklığını doğal olarak artırabilir.'
-    );
+    naturalFactors.push('Dolum sıklığını araç vardiya ve ek sefer puantajıyla karşılaştırın.');
   }
   if (plainSummaryBullets.length === 0) {
     plainSummaryBullets.push(
       'Dolum zamanı, sıklığı ve alınan litre miktarı olağan istasyon düzeninden ayrışıyor.'
     );
-    naturalFactors.push(
-      'Planlı ek sefer, vardiya değişimi veya hat uzatması kaynaklı doğal tüketim artışı olabilir.'
-    );
+    naturalFactors.push('Ek sefer veya vardiya değişimi kaynaklı dolum yoğunluğu olabilir.');
   }
 
   return {
     plainSummaryBullets,
     naturalFactors,
     shortNaturalHint:
-      'Doğal Neden Olabilir: Çift vardiya, ek sefer veya sabah erken çıkış hazırlığı (motorin verisinde KM sayacı bulunmamaktadır).',
+      'Motorin kayıtlarında kilometre sayacı bulunmadığından dolum sıklığı (Δt), işlem saati ve istasyon emsalleri esas alınır.',
     missingDataCaveat:
-      'Veri Kapsamı Notu: Motorin pompa kayıtlarında kilometre sayacı (KM), hat eğimi, klima yükü ve vardiya görev emri yer almamaktadır. Alınan yakıtın gerçek yol karşılığı puantaj/sefer kayıtlarıyla doğrulanmalıdır.',
+      'Veri Kapsamı Notu: Motorin pompa fişlerinde kilometre sayacı yer almaz; alınan yakıt vardiya ve puantaj kayıtlarıyla doğrulanmalıdır.',
   };
 }
 
@@ -344,13 +359,13 @@ export const CNG_DETECTORS: DetectorMeta[] = [
     key: 'SPC_3SIGMA_BREACH',
     shortTitle: 'Shewhart 3σ SPC',
     humanTitle: 'Ani Yüksek Tüketim',
-    subtitle: 'Gidilen mesafeye göre ani tüketim sıçramalarını yakalar',
+    subtitle: 'Yarım dolum dengeleme filtreli ani tüketim sıçramalarını yakalar',
   },
   {
     key: 'EWMA_CREEPING_DRIFT',
     shortTitle: 'EWMA Trend Filtresi',
     humanTitle: 'Kademeli Artış',
-    subtitle: 'Son dolumlarda azar azar yükselen tüketim eğilimini yakalar',
+    subtitle: 'Filo mevsim dalgasından arındırılmış kademeli tüketim artışını yakalar',
   },
   {
     key: 'CUSUM_PERSISTENT_SHIFT',
@@ -365,6 +380,13 @@ export const CNG_DETECTORS: DetectorMeta[] = [
     subtitle: 'Medyan mutlak sapma ile olağan dışı uç değerleri bulur',
   },
   {
+    key: 'CHRONIC_PEER_OUTLIER',
+    shortTitle: 'Aynı Model Emsal Kıyaslaması',
+    humanTitle: 'Model Üstü Kronik Tüketim',
+    subtitle:
+      'Kendi geçmişi sabit kalsa bile aynı model emsallerden sürekli fazla yakan araçları yakalar',
+  },
+  {
     key: 'ISOLATION_FOREST_OUTLIER',
     shortTitle: 'Isolation Forest + SHAP',
     humanTitle: 'Mesafe / Miktar Uyumsuzluğu',
@@ -373,6 +395,12 @@ export const CNG_DETECTORS: DetectorMeta[] = [
 ];
 
 export const DIESEL_DETECTORS: DetectorMeta[] = [
+  {
+    key: 'TANK_CAPACITY_OVERFILL',
+    shortTitle: 'Fiziksel Depo Zarfı',
+    humanTitle: 'Depo Kapasitesi Aşımı',
+    subtitle: 'Tek fişte veya 60 dk içinde aracın kendi depo kapasitesini aşan dolumları yakalar',
+  },
   {
     key: 'POISSON_RAPID_REFUEL',
     shortTitle: 'Poisson Süre (Δt)',
@@ -383,25 +411,19 @@ export const DIESEL_DETECTORS: DetectorMeta[] = [
     key: 'NIGHT_OUT_OF_HOURS_REFUEL',
     shortTitle: 'Gece 00:00–05:00',
     humanTitle: 'Gece Saatinde Dolum',
-    subtitle: 'Standart sefer saatleri dışındaki gece ikmallerini işaretler',
+    subtitle: 'Standart sefer saatleri dışındaki gece ikmallerini işaretler (doğrulama sinyali)',
   },
   {
     key: 'EWMA_FREQUENCY_DRIFT',
     shortTitle: 'EWMA Sıklık Kayması',
     humanTitle: 'Sıklaşan Dolum Aralığı',
-    subtitle: 'Aracın saatlik motorin çekiş hızındaki artışı yakalar',
-  },
-  {
-    key: 'STATION_EXCESS_VOLUME',
-    shortTitle: 'İstasyon Eş-Grup MAD',
-    humanTitle: 'Emsallerden Fazla Alım',
-    subtitle: 'Aynı istasyondaki eşdeğer otobüslere göre yüksek litreyi bulur',
+    subtitle: 'Aracın kendi geçmişine göre saatlik motorin çekiş hızındaki artışı yakalar',
   },
   {
     key: 'ISOLATION_FOREST_OUTLIER',
     shortTitle: 'Isolation Forest + SHAP',
     humanTitle: 'Süre / Miktar Uyumsuzluğu',
-    subtitle: 'Süre, saat ve hacim sinyallerini birlikte değerlendirir',
+    subtitle: 'Aracın kendi geçmişi, süre ve saat sinyallerini birlikte değerlendirir',
   },
 ];
 
@@ -455,6 +477,15 @@ export function getAlgorithmTranslatorTR(rule: string): AlgorithmTranslatorInfo 
       plainWhyRiskyTR:
         'Geçmişteki diğer hatalardan etkilenmeyen medyan hesabına göre bu dolumun olağan sınırların çok dışında kaldığını gösterir.',
     },
+    CHRONIC_PEER_OUTLIER: {
+      ruleKey: rule,
+      everydayTitleTR: 'Aynı Model Emsallerden Sürekli Fazla Tüketim',
+      technicalTitleTR: 'Empirik Bayes Model Kohort Kıyaslaması',
+      chartHowToReadTR:
+        'Araç kendi içinde sabit görünse bile tüm dönem boyunca aynı marka/model diğer otobüslerin ortalamasından %18+ yukarıda seyreder.',
+      plainWhyRiskyTR:
+        'Aracın baştan beri devam eden kalıcı bir enjektör/regülatör veya mekanik verim kaybı yaşıyor olabileceğini gösterir.',
+    },
     POISSON_RAPID_REFUEL: {
       ruleKey: rule,
       everydayTitleTR: 'Depo Bitmeden Kısa Sürede Tekrar Dolum',
@@ -478,18 +509,27 @@ export function getAlgorithmTranslatorTR(rule: string): AlgorithmTranslatorInfo 
       everydayTitleTR: 'Sıklaşan İstasyona Giriş Düzeni',
       technicalTitleTR: 'EWMA Saatlik Çekiş Yoğunluğu',
       chartHowToReadTR:
-        'Aracın dolum aralıklarının kısalıp saat başına düşen ortalama litre çekiş eğrisinin yükselmesidir.',
+        'Aracın kendi geçmişine göre dolum aralıklarının kısalıp saat başına düşen ortalama litre çekiş eğrisinin yükselmesidir.',
       plainWhyRiskyTR:
         'Aracın geçmişine kıyasla istasyona daha sık girmeye ve daha yoğun yakıt çekmeye başladığını gösterir.',
     },
+    TANK_CAPACITY_OVERFILL: {
+      ruleKey: rule,
+      everydayTitleTR: 'Fiziksel Depo Kapasitesi Aşımı',
+      technicalTitleTR: 'Tekil / 60 dk Fiziksel Depo Zarfı Testi',
+      chartHowToReadTR:
+        'Alınan Litre grafiğinde çubuğun bu aracın kendi fiziksel depo üst sınırını tek fişte veya 60 dakikada aşmasıdır.',
+      plainWhyRiskyTR:
+        'Bir otobüsün kendi depo hacminden fazla yakıt alması fiziksel olarak mümkün değildir; başka araca/bidona dolum veya fiş hatası riski taşır.',
+    },
     STATION_EXCESS_VOLUME: {
       ruleKey: rule,
-      everydayTitleTR: 'Emsal Otobüslerden Fazla Dolum',
-      technicalTitleTR: 'İstasyon Eş-Grup Medyan Sapması',
+      everydayTitleTR: 'Olağan Dışı Yüksek Hacimli Dolum',
+      technicalTitleTR: 'Tarihsel Hacim Sapması',
       chartHowToReadTR:
-        'Alınan Litre grafiğinde çubuğun kesikli "İstasyon Emsal Ortalaması" çizgisinin çok üzerine çıkmasıdır.',
+        'Alınan Litre grafiğinde olağan dolum seviyesinin belirgin üzerine çıkan çubuktur.',
       plainWhyRiskyTR:
-        'Aynı istasyondan yakıt alan diğer otobüslerin tek seferlik normal dolum miktarının belirgin biçimde aşıldığını gösterir.',
+        'Aracın tek seferde normal dolum düzeninin üzerinde yüksek hacimde yakıt çektiğini gösterir.',
     },
     ISOLATION_FOREST_OUTLIER: {
       ruleKey: rule,
@@ -549,7 +589,10 @@ export function buildPlainAnomalyDiagnosticTR(item: AnomalyItem): PlainDiagnosti
 
     let whatHappenedTR = 'Yüksek Yakıt Tüketimi';
     let chartBadgeTR = 'Sınır Aşımı: Fazla Tüketim';
-    if (rset.has('SPC_3SIGMA_BREACH') || rset.has('ROBUST_MAD_OUTLIER')) {
+    if (rset.has('CHRONIC_PEER_OUTLIER') && !rset.has('SPC_3SIGMA_BREACH')) {
+      whatHappenedTR = 'Aynı Model Emsallerden Sürekli Fazla Tüketim';
+      chartBadgeTR = 'Model Üstü Kronik Tüketim';
+    } else if (rset.has('SPC_3SIGMA_BREACH') || rset.has('ROBUST_MAD_OUTLIER')) {
       whatHappenedTR = 'Tek Seferde Aşırı Yakıt Tüketimi (Ani Sıçrama)';
       chartBadgeTR =
         pctDiff !== null && pctDiff > 0
@@ -587,7 +630,7 @@ export function buildPlainAnomalyDiagnosticTR(item: AnomalyItem): PlainDiagnosti
       chartBadgeTR,
       whyRiskyPlainTR: whyParts.join(' ') || humanizeInspectionReasonTR(item.explanation_tr),
       firstActionTR:
-        'Önce o günkü hat eğimi ve klima yükünü kontrol edin; olağan bir seferse aracı gaz sızdırmazlık ve enjektör/regülatör kontrolüne yönlendirin.',
+        'Kilometre sayacını ve son dolum miktarını doğrulayın; sapma sürüyorsa aracı gaz sızdırmazlık ve enjektör/regülatör kontrolüne yönlendirin.',
     };
   }
 
@@ -600,7 +643,11 @@ export function buildPlainAnomalyDiagnosticTR(item: AnomalyItem): PlainDiagnosti
 
   let whatHappenedTR = 'Olağan Dışı Motorin Dolumu';
   let chartBadgeTR = 'Olağan Dışı Dolum';
-  if (rset.has('POISSON_RAPID_REFUEL')) {
+  if (rset.has('TANK_CAPACITY_OVERFILL')) {
+    whatHappenedTR = 'Aracın Fiziksel Depo Kapasitesi Aşımı';
+    chartBadgeTR =
+      liters !== null ? `Depo Aşımı (${formatNumberTR(liters, 0)} L)` : 'Depo Kapasitesi Aşımı';
+  } else if (rset.has('POISSON_RAPID_REFUEL')) {
     whatHappenedTR = 'Depo Bitmeden Kısa Sürede Tekrar Dolum';
     chartBadgeTR =
       deltaH !== null ? `Kısa Süreli Alım (${formatNumberTR(deltaH, 1)} sa)` : 'Kısa Süreli Alım';
@@ -636,4 +683,100 @@ export function buildPlainAnomalyDiagnosticTR(item: AnomalyItem): PlainDiagnosti
     firstActionTR:
       'Aracın o gün çift vardiya, ek sefer veya sabah erken çıkış görev emri olup olmadığını puantaj cetvelinden doğrulayın.',
   };
+}
+
+export interface BusStatusGuideItem {
+  status: FleetCommandVehicle['inspection_status'];
+  title: string;
+  isRisky: boolean;
+  summaryTR: string;
+  actionHintTR: string;
+}
+
+/**
+ * Otobüs risk sınıflandırmasının sade ve jargonsuz açıklamaları (_build_vehicle_inspection_verdict ile uyumlu).
+ */
+export const BUS_STATUS_GUIDE_TR: readonly BusStatusGuideItem[] = [
+  {
+    status: 'INSPECTION_RECOMMENDED',
+    title: 'İnceleme Önerisi',
+    isRisky: true,
+    summaryTR:
+      'Son 14 günde birden fazla kontrolün aynı anda uyardığı veya dönem boyunca tekrarlayan (kronik) fazla yakıt / olağan dışı dolum saptanan otobüsler.',
+    actionHintTR: 'Öncelikli olarak saha fişi veya servis kontrolüne alınmalıdır.',
+  },
+  {
+    status: 'WATCHLIST',
+    title: 'Önleyici İzleme',
+    isRisky: false,
+    summaryTR:
+      'Tekil veya daha eski tarihli sınırlı bir sapma görülmüş, ancak henüz tekrarlayan ya da acil servis gerektiren düzeye çıkmamış otobüsler.',
+    actionHintTR:
+      'Acil arıza demek değildir; gelecek dolumlarda kendiliğinden düzelip düzelmediği takip edilir.',
+  },
+  {
+    status: 'NORMAL',
+    title: 'Normal Seyir',
+    isRisky: false,
+    summaryTR:
+      'Yakıt tüketimi, dolum sıklığı ve dolum saatleri hem aracın kendi geçmişiyle hem de emsal filoyla uyumlu seyreden otobüsler.',
+    actionHintTR: 'Ek kontrol gerekmez.',
+  },
+];
+
+/**
+ * Teknik algoritma kodlarını tekil sırayı koruyarak sade Türkçe neden etiketlerine dönüştürür.
+ */
+export function getBusPlainTagsTR(distinctAlgorithms: string[], limit = 2): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const code of distinctAlgorithms) {
+    const label = ruleHumanBadgeTR(code);
+    if (!seen.has(label)) {
+      seen.add(label);
+      out.push(label);
+      if (out.length >= limit) break;
+    }
+  }
+  return out;
+}
+
+/**
+ * Kart ve liste satırlarında sıradan bir kullanıcının tek bakışta "Neden?" sorusuna cevap alacağı 1 cümle üretir.
+ */
+export function buildBusPlainReasonLineTR(
+  bus: Pick<
+    FleetCommandVehicle,
+    | 'inspection_status'
+    | 'distinct_algorithms'
+    | 'anomaly_count'
+    | 'tx_count'
+    | 'excess_fuel'
+    | 'fuel_unit'
+    | 'recommended_action_tr'
+  >
+): string {
+  if (bus.inspection_status === 'NORMAL' || bus.anomaly_count === 0) {
+    return 'Tüm yakıt ve dolum kontrolleri aracın geçmişi ve filo ile uyumlu.';
+  }
+
+  const tags = getBusPlainTagsTR(bus.distinct_algorithms, 2);
+
+  if (bus.inspection_status === 'INSPECTION_RECOMMENDED') {
+    if (bus.excess_fuel > 0) {
+      if (tags.length > 0) {
+        return `${bus.tx_count} dolumun ${bus.anomaly_count} tanesinde sapma (+${formatNumberTR(bus.excess_fuel, 0)} ${bus.fuel_unit} fazla): ${tags.join(' · ')}.`;
+      }
+      return `${bus.tx_count} dolumun ${bus.anomaly_count} tanesinde olağan dışı yakıt kullanımı (+${formatNumberTR(bus.excess_fuel, 0)} ${bus.fuel_unit} fazla).`;
+    }
+    if (tags.length > 0) {
+      return `${bus.tx_count} dolumun ${bus.anomaly_count} tanesinde olağan dışı kayıt: ${tags.join(' · ')}.`;
+    }
+    return humanizeInspectionReasonTR(bus.recommended_action_tr);
+  }
+
+  if (tags.length > 0) {
+    return `Acil değil; ${bus.tx_count} dolumun ${bus.anomaly_count} tanesinde sınırlı/eski sapma görüldü (${tags.join(', ')}).`;
+  }
+  return 'Acil değil; sınırlı sapma nedeniyle gelecek dolumlar izleniyor.';
 }
